@@ -8,7 +8,8 @@ const canvas=$('#arena'), arena=new Arena(canvas), veil=$('#veil')
 const modes=[...document.querySelectorAll('#modes button')]
 const titles={solo:'单人对战',local:'多人同屏',lan:'局域网对战',join:'加入房间',edit:'本机席位'}
 const weapon={normal:'弹射炮',laser:'激光',rapid:'连射',spread:'霰弹'}
-const devices=['keys1','keys2','mouse']
+const devices=['keys1','keys2','mouse','touch','pad1','pad2','pad3']
+if(matchMedia('(pointer:coarse)').matches)devices.unshift(...devices.splice(3,1))
 const defaults=['KeyW','KeyS','KeyA','KeyD','KeyQ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space']
 const fields=['前进','后退','左转','右转','开火']
 const player=id=>'P'+(id+1)
@@ -28,6 +29,8 @@ function keyTitle(k){
  return ({ArrowLeft:'←',ArrowRight:'→',ArrowDown:'↓',ArrowUp:'↑',Space:'空格',ShiftLeft:'左 Shift',ShiftRight:'右 Shift',Comma:',',Period:'.',Slash:'/',Semicolon:';',Quote:"'",Minus:'-',Equal:'='})[k]||k.replace(/^(Key|Digit)/,'').replace('Numpad','Num ')
 }
 function deviceName(c){
+ if(c==='touch')return '触屏 · 摇杆'
+ if(c.startsWith('pad'))return '手柄 '+c.at(-1)+' · A / RT'
  if(c==='bot')return '电脑'
  if(c==='mouse')return '鼠标 · 左键'
  const i=c==='keys1'?0:5
@@ -87,6 +90,8 @@ function setup(type,controls){
  const counts=type==='solo'?[]:type==='local'?[2,3]:[1,2,3]
  const hints={solo:'对战电脑，先拿到 5 分获胜。',local:'每人选择一套操作，使用鼠标的玩家用左键开火。',lan:'先选这台电脑的人数。创建后，把房间链接发给同一局域网的朋友。',join:'选择这台电脑上的玩家人数和操作方式。',edit:'更改后，其他设备会自动看到最新席位。'}
  const actions={solo:'开始对战',local:'开始对战',lan:'创建房间',join:'加入房间',edit:'保存席位'}
+ if(pick.includes('touch'))hints[type]+=' 横屏体验更好，左摇杆移动，右键开火。'
+ if(pick.some(c=>c.startsWith('pad')))hints[type]+=window.isSecureContext?' 请先按手柄任意键。左摇杆或方向键驾驶，A / RT 开火。':' 此地址可能限制手柄，请在房主电脑用 localhost 打开。'
  const tabs=counts.length?`<h3>本机玩家</h3><div class="segment">${counts.map(n=>`<button data-cmd="num" data-n="${n}" class="${n===pick.length?'on':''}">${n} 人</button>`).join('')}</div>`:''
  modal('setup',titles[type],tabs+pick.map((c,i)=>`<div class="assign"><b style="--pc:${COLORS[i]}">0${i+1}</b><span>玩家 ${i+1}</span>
  <select aria-label="玩家 ${i+1} 操作" data-index="${i}">${devices.map(d=>`<option value="${d}" ${d===c?'selected':''}>${deviceName(d)}</option>`).join('')}</select></div>`).join('')+
@@ -171,6 +176,7 @@ function connect(){
    const before=room
    room=msg
    if(room.state==='lobby'){
+    clearInput()
     game=null
     document.body.dataset.page='home'
     $('#match').hidden=true
@@ -189,6 +195,7 @@ function connect(){
    $('#banner').hidden=true
    $('.matchtype').textContent=titles[room.mode]
    canvas.classList.toggle('aim',myControls().includes('mouse'))
+   $('#deck').hidden=!myControls().includes('touch')
   }else if(msg.type==='frame'){
    if(room?.state==='playing')frame(msg.game)
   }else if(msg.type==='closed'||!room){
@@ -238,7 +245,13 @@ let aimChanged=false, lastAimUpdate=0
 function input(){
  aimChanged=false
  if(!room||room.state!=='playing'||!game||room.paused||game.phase==='finished')return
- const keys=myControls().map(c=>{
+ const keys=myControls().map((c,i)=>{
+  if(c==='touch'){
+   const tank=game.tanks.find(t=>t.id===room.mine[i])
+   const {x,y,s}=stick
+   return tank&&Math.hypot(x,y)>.16?{x:tank.x+x,y:tank.y+y,s}:{s}
+  }
+  if(c.startsWith('pad'))return padKeys(c)
   if(c==='mouse')return aim?{...aim,s:fire}:{s:false}
   const offset=c==='keys1'?0:5,pressed=n=>down.has(bindings[offset+n])
   return {f:pressed(0)-pressed(1),t:pressed(3)-pressed(2),s:pressed(4)}
@@ -246,12 +259,19 @@ function input(){
  send({op:'input',keys})
 }
 function clearInput(){
+ resetStick()
  down.clear();aim=null;fire=false
  input()
 }
 setInterval(input,150)
 if(localHost)setInterval(()=>fetch('/health',{cache:'no-store'}).catch(()=>{}),20000)
 function draw(t){
+ if(game&&!dialog&&document.hasFocus()&&t-lastPoll>=16){
+  lastPoll=t
+  const state=myControls().filter(c=>c.startsWith('pad')).map(padKeys)
+  const signature=JSON.stringify(state)
+  if(signature!==lastPads||stick.x||stick.y){lastPads=signature;input()}
+ }
  if(aimChanged&&t-lastAimUpdate>=16){lastAimUpdate=t;input()}
  if(game&&!room.paused)arena.draw(t)
  requestAnimationFrame(draw)
@@ -374,3 +394,52 @@ addEventListener('keydown',e=>{
 addEventListener('keyup',e=>{if(down.delete(e.code))input()})
 if(guestToken)setup('join')
 else if(!localHost)modal('lost','缺少邀请链接','请向房主索取完整的局域网房间链接。','',true)
+let lastPoll=0,lastPads=''
+const stick={x:0,y:0,s:false}
+const owners=new Map()
+function resetStick(){
+ owners.clear()
+ Object.assign(stick,{x:0,y:0,s:false})
+ $('#stick i').style.transform=''
+ $('#trigger').classList.remove('held')
+}
+for(const el of [$('#stick'),$('#trigger')]){
+ const moving=el.id==='stick'
+ function update(e){
+  if(owners.get(el)!==e.pointerId)return
+  if(moving){
+   const r=el.getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2
+   const radius=r.width*.34,scale=Math.max(radius,Math.hypot(x,y))
+   stick.x=x/scale;stick.y=y/scale
+   el.firstElementChild.style.transform='translate('+stick.x*radius+'px,'+stick.y*radius+'px)'
+  }else{
+   stick.s=true;el.classList.add('held')
+  }
+ }
+ el.onpointerdown=e=>{
+  if(dialog||owners.has(el))return
+  e.preventDefault();initAudio()
+  owners.set(el,e.pointerId);el.setPointerCapture(e.pointerId)
+  update(e);input()
+ }
+ el.onpointermove=update
+ el.onpointerup=el.onpointercancel=el.onlostpointercapture=e=>{
+  if(owners.get(el)!==e.pointerId)return
+  owners.delete(el)
+  if(moving){stick.x=stick.y=0;el.firstElementChild.style.transform=''}
+  else{stick.s=false;el.classList.remove('held')}
+  input()
+ }
+ el.oncontextmenu=e=>e.preventDefault()
+}
+function padKeys(c){
+ if(dialog||!document.hasFocus())return {}
+ let pad
+ try{pad=navigator.getGamepads?.()[Number(c.at(-1))-1]}catch{}
+ if(!pad)return {f:0,t:0,s:false}
+ const press=i=>!!pad.buttons[i]?.pressed
+ const axis=v=>Math.abs(v)>.32?Math.sign(v):0
+ return {f:press(12)-press(13)||-axis(pad.axes[1]),t:press(15)-press(14)||axis(pad.axes[0]),s:press(0)||press(7)}
+}
+addEventListener('gamepadconnected',e=>note('手柄 '+(e.gamepad.index+1)+' 已连接'))
+addEventListener('gamepaddisconnected',e=>{input();note('手柄 '+(e.gamepad.index+1)+' 已断开')})

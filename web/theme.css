@@ -158,3 +158,21 @@ body[data-page="match"] :is(#home,header,footer,.backdrop,#embers){display:none}
  #toolbar .icon,#toolbar button{width:32px;height:32px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}#embers{display:none}}
+#deck{position:absolute;inset:0;pointer-events:none;display:flex;justify-content:space-between;align-items:flex-end;padding:0 2vw max(14vh,env(safe-area-inset-bottom)) 2vw}
+#deck>*{pointer-events:auto;touch-action:none;-webkit-touch-callout:none;display:grid;place-items:center;border-radius:50%;aspect-ratio:1;width:clamp(82px,25vmin,144px);background:#182737e6;border:2px solid #97acc3;box-shadow:inset 0 0 0 6px #08131b88}
+#stick i{border-radius:50%;width:39%;aspect-ratio:1;background:linear-gradient(#eee,#839db7);box-shadow:0 4px 8px #0008}
+#deck #trigger{background:#e64e22;color:white;font-weight:900;font-size:18px;border-color:#ffb382;width:clamp(72px,22vmin,122px)}
+#deck #trigger.held{background:#ffaa28;transform:scale(.93)}
+@media(orientation:landscape){
+ #match:has(#deck:not([hidden])) #field{margin-inline:clamp(85px,26vmin,150px)}
+}
+@media(orientation:portrait){
+ #match:has(#deck:not([hidden])){padding-bottom:clamp(125px,26vh,220px)}
+ #deck{padding:0 7vw max(5vh,env(safe-area-inset-bottom))}
+}
+@media(max-height:500px){
+ #score{flex-wrap:nowrap}
+ .scorecard{min-width:0;width:23vw}
+ .scorecard .stats span{display:none}
+ .scorecard .stats b{overflow:hidden;text-overflow:ellipsis}
+}

@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 LOCAL = "127.0.0.1"
 DEFAULT_PORT = 8765
-APP_TAG = "ricochet-arena-v2"
+APP_TAG = "ricochet-arena-v3"
 IS_LOCAL = web.RequestKey("local", bool) if hasattr(web, "RequestKey") else "local"
 LAN_NETS = tuple(ipaddress.ip_network(cidr) for cidr in
                  ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "100.64.0.0/10", "169.254.0.0/16"))
@@ -60,7 +60,7 @@ class InvalidCommand(Exception):
 
 def validate_controls(values, mode):
     if (not isinstance(values, list) or not 1 <= len(values) <= 3
-            or any(c not in ("keys1", "keys2", "mouse") for c in values)
+            or any(c not in ("keys1", "keys2", "mouse", "touch", "pad1", "pad2", "pad3") for c in values)
             or len(set(values)) != len(values)):
         raise InvalidCommand("请选择 1 至 3 套不同的操作方式。")
     if mode == "solo" and len(values) != 1:
@@ -74,7 +74,7 @@ def clean_input(data, control):
     if not isinstance(data, dict):
         raise InvalidCommand("操作格式无效。")
     fire = bool(data.get("s"))
-    if control == "mouse" and ("x" in data or "y" in data):
+    if control in ("mouse", "touch") and ("x" in data or "y" in data):
         x, y = data.get("x"), data.get("y")
         if not all(type(v) in (float, int) and -1000 <= v <= 1000 and math.isfinite(v)
                    for v in (x, y)):

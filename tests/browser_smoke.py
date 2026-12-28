@@ -130,6 +130,53 @@ async def main():
             await expect(host.locator('.seat')).to_have_count(5)
             await cmd(host,'exit').click()
             await expect(guest.locator('#panelBody')).to_contain_text('房主已关闭')
+            await guest.close()
+            await cmd(host,'lan').click()
+            await seats(host,1)
+            link=await host.locator('.url input').input_value()
+            phone=await b.new_page(has_touch=True,is_mobile=True,viewport={'width':844,'height':390})
+            phone.on('pageerror', lambda err: errors.append(str(err)))
+            await phone.goto(link)
+            await expect(phone.locator('select')).to_have_value('touch')
+            await cmd(phone,'connect').tap()
+            await cmd(host,'start').click()
+            await expect(phone.locator('#stick')).to_be_visible()
+            await expect(phone.locator('#banner')).to_be_hidden()
+            await shot(phone,'phone')
+            client=await phone.context.new_cdp_session(phone)
+            points=[]
+            for idx,selector in enumerate(['#stick','#trigger']):
+                box=await phone.locator(selector).bounding_box()
+                points.append(dict(id=idx,x=box['x']+box['width']*(.8 if idx==0 else .5),
+                                   y=box['y']+box['height']/2))
+                await client.send('Input.dispatchTouchEvent',dict(type='touchStart',touchPoints=points))
+            await asyncio.sleep(.16)
+            peer=next(iter(server.rooms.values())).peers[1]
+            assert peer.inputs[1]['s'] and 'x' in peer.inputs[1]
+            await client.send('Input.dispatchTouchEvent',dict(type='touchEnd',touchPoints=[]))
+            await asyncio.sleep(.15)
+            assert not peer.inputs[1]['s'] and 'x' not in peer.inputs[1]
+            await phone.set_viewport_size({'width':390,'height':844})
+            await shot(phone,'portrait')
+            await phone.close()
+            await expect(host.locator('.seat')).to_have_count(1)
+            await cmd(host,'exit').click()
+            await host.bring_to_front()
+            await host.evaluate("""() => {
+                window.fakePad={axes:[-1,-1],buttons:[{pressed:true}]}
+                navigator.getGamepads=()=>[window.fakePad]
+            }""")
+            await cmd(host,'solo').click()
+            await host.locator('select').select_option('pad1')
+            await cmd(host,'connect').click()
+            await expect(host.locator('.scorecard')).to_have_count(2)
+            await asyncio.sleep(.2)
+            peer=next(iter(server.rooms.values())).host
+            assert peer.inputs[0]==dict(f=1,t=-1,s=True),peer.inputs
+            await host.evaluate('window.fakePad=null')
+            await asyncio.sleep(.18)
+            assert peer.inputs[0]==dict(f=0,t=0,s=False)
+            print('PASS: mobile LAN multitouch, simulated controller and disconnect')
             await b.close()
             assert not errors, errors
             print('PASS: controls, solo, pause, match point, rematch, local mouse, LAN 3+3 / full / 3+2 / close, no external requests')
