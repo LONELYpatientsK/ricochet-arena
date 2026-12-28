@@ -1,6 +1,8 @@
 # 弹道迷城 · Ricochet Arena
 
-双击 **启动游戏.cmd**，在自动打开的浏览器里点「单人对战」就能练手。游戏期间请保留启动窗口。关掉所有游戏网页，空闲约 90 秒后启动器会自动退出。想立即停止可在启动窗口按 Ctrl+C。
+**[下载 Windows x64 免安装版](https://github.com/LONELYpatientsK/ricochet-arena/releases/latest/download/RicochetArena-Windows-x64.exe)**　[完整压缩包及版本记录](https://github.com/LONELYpatientsK/ricochet-arena/releases/latest)
+
+下载后双击 RicochetArena-Windows-x64.exe，浏览器会自动打开。无需安装 Python。若下载了源代码，请先按下方说明安装依赖，再双击 **启动游戏.cmd**。游戏期间请保留启动窗口。关掉所有游戏网页，空闲约 90 秒后启动器会自动退出。想立即停止可在启动窗口按 Ctrl+C。
 
 ## 选择玩法
 
@@ -61,11 +63,20 @@
 
 - 浏览器没打开时，复制启动窗口中的地址。通常是 http://127.0.0.1:8765/ ，端口被占用时会自动换端口。直接打开 web 目录下的 HTML 无法启动对局。
 - 朋友打不开时，确认房间仍在、链接完整、双方能互访。若有多条地址，选与朋友处于同一网络的那条。127.0.0.1 只能本机用。校园网或访客 Wi-Fi 可能隔离设备，可以改连允许互访的同一热点。无需关闭防火墙。
-- 本机已有 Python 和 aiohttp。换一台 Windows 电脑当房主时，推荐 Python 3.11 或更高版本。在解压后的目录打开 PowerShell，首次安装依赖后再双击启动。朋友只加入房间时无需安装。
+- 从源码运行时推荐 Python 3.11 或更高版本。在解压后的目录打开 PowerShell，首次安装依赖后再双击启动。朋友只加入房间时无需安装。
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+## Windows 打包
+
+在 Windows x64 上用 Python 3.14 建立隔离环境后，运行以下命令。产物在 dist 目录。
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install aiohttp==3.14.5 pyinstaller==6.22.3
+.\.venv\Scripts\python.exe build_windows.py
 ```
 
 ## 开发与验证

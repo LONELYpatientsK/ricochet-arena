@@ -3,3 +3,12 @@ __pycache__/
 .venv/
 tests/screens/
 *.zip
+/build/
+/dist/
+*.spec
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.log
