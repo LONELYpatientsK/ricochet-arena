@@ -1,0 +1,316 @@
+"""Deterministic, fixed-step simulation for local play and LAN hosts."""
+
+from dataclasses import dataclass
+from math import atan2, cos, hypot, isfinite, pi, sin, tau
+from random import Random
+
+from maze import EPS, SHELL_R, TANK_R, Maze, circle_entry
+from bots import Pilot
+from tuning import SPEED, REVERSE, VELOCITY
+
+
+HZ = 60
+TURN = 3.65
+MUZZLE = 0.28
+WIN_SCORE = 5
+AMMO = {"laser": 2, "spread": 2, "rapid": 14}
+COOLDOWN = {"normal": 19, "laser": 42, "spread": 37, "rapid": 6}
+LIFE = {"normal": 264, "spread": 76, "rapid": 119}
+
+
+@dataclass(slots=True)
+class Tank:
+    id: int
+    x: float
+    y: float
+    a: float
+    alive: bool = True
+    weapon: str = "normal"
+    ammo: int = 0
+    cooldown: int = 0
+
+
+@dataclass(slots=True)
+class Bullet:
+    id: int
+    owner: int
+    kind: str
+    x: float
+    y: float
+    ux: float
+    uy: float
+    life: int
+    bounced: bool = False
+
+
+@dataclass(slots=True)
+class Item:
+    x: float
+    y: float
+    kind: str
+
+
+def clamp(value, low=-1.0, high=1.0):
+    return max(low, min(value, high))
+
+
+def axis(value):
+    if not isinstance(value, (int, float)) or not -1e6 <= value <= 1e6:
+        return 0.0
+    return clamp(value)
+
+
+class Game:
+    """Advance only through tick(). Rendering never mutates the simulation."""
+
+    def __init__(self, ids: list[int], bots: set[int],
+                 scores: dict[int, int] | None = None, seed: int | None = None):
+        if not 2 <= len(ids) <= 6 or len(set(ids)) != len(ids):
+            raise ValueError("对局需要 2 至 6 名独立玩家")
+        self.ids = list(ids)
+        self.bots = set(bots)
+        self.rng = Random(seed)
+        self.scores = {i: (scores or {}).get(i, 0) for i in ids}
+        self.round = 0
+        self.frame = 0
+        self.event_id = 0
+        self.bullet_id = 0
+        self._new_round()
+
+    def _new_round(self):
+        self.round += 1
+        self.phase = "countdown"
+        self.remaining = 3 * HZ
+        self.winner = None
+        self.maze = Maze.generate(len(self.ids), self.rng)
+        positions = self.maze.spawns(len(self.ids), self.rng)
+        self.tanks = []
+        self.pilots = {}
+        for tid, (x, y) in zip(self.ids, positions):
+            # Point down an open passage to avoid spawning aimed into a wall.
+            neighbors = self.maze.neighbors[int(x), int(y)]
+            i, j = self.rng.choice(neighbors)
+            self.tanks.append(Tank(tid, x, y, atan2(j + 0.5 - y, i + 0.5 - x)))
+            if tid in self.bots:
+                self.pilots[tid] = Pilot(self.rng)
+        self.events = []
+        self.bullets = []
+        self.items = []
+        self.item_in = 3 * HZ
+        self.item_bag = []
+
+    def _event(self, kind, x, y, owner, **extra):
+        self.event_id += 1
+        self.events.append((self.frame, dict(
+            id=self.event_id, kind=kind, x=round(x, 4), y=round(y, 4),
+            owner=owner, **extra)))
+
+    def _drive(self, tank, command):
+        if tank.cooldown:
+            tank.cooldown -= 1
+        f, turn = axis(command.get("f", 0)), axis(command.get("t", 0))
+        tx, ty = command.get("x"), command.get("y")
+        if (isinstance(tx, (float, int)) and isinstance(ty, (float, int)) and
+                -1e6 <= tx <= 1e6 and -1e6 <= ty <= 1e6):
+            dx, dy = tx - tank.x, ty - tank.y
+            d = hypot(dx, dy)
+            delta = (atan2(dy, dx) - tank.a + pi) % tau - pi
+            turn = clamp(delta * HZ / TURN) if d > 0.075 else 0
+            f = clamp((d - 0.18) * 3, 0) * max(0.0, cos(delta))
+        tank.a = (tank.a + turn * TURN / HZ) % tau
+        if not f:
+            return
+        step = f * (SPEED if f > 0 else REVERSE) / HZ
+        x, y = self.maze.slide(tank.x + cos(tank.a) * step, tank.y + sin(tank.a) * step)
+        # Do not push another player, but let the driver slide past them.
+        for other in self.tanks:
+            if other is tank or not other.alive:
+                continue
+            dx, dy = x - other.x, y - other.y
+            d = hypot(dx, dy)
+            if d < 2 * TANK_R:
+                f = 2 * TANK_R / max(d, EPS) - 1
+                x, y = self.maze.slide(x + dx * f, y + dy * f)
+        # Crowded corners can block the slide entirely.
+        if not any(t is not tank and t.alive and hypot(x - t.x, y - t.y) < 2 * TANK_R - EPS
+                   for t in self.tanks):
+            tank.x, tank.y = x, y
+
+    def _spawn_item(self):
+        if len(self.items) >= min(5, 1 + len(self.ids)):
+            self.item_in = HZ
+            return
+        occupied = [(i.x, i.y) for i in self.items]
+        occupied.extend((t.x, t.y) for t in self.tanks if t.alive)
+        options = [(x + 0.5, y + 0.5) for x, y in self.maze.cells
+                   if all(hypot(x + 0.5 - i, y + 0.5 - j) > 1.1 for i, j in occupied)]
+        if options:
+            if not self.item_bag:
+                self.item_bag = list(AMMO)
+                self.rng.shuffle(self.item_bag)
+            self.items.append(Item(*self.rng.choice(options), self.item_bag.pop()))
+        self.item_in = self.rng.randint(190, 290)
+
+    def _collect(self, before):
+        for item in self.items[:]:
+            touches = []
+            for t in self.tanks:
+                if not t.alive:
+                    continue
+                x, y = before[t.id]
+                dx, dy = t.x - x, t.y - y
+                d = hypot(dx, dy)
+                scale = max(d, EPS)
+                hit = circle_entry(x, y, dx / scale, dy / scale, d,
+                                   item.x, item.y, TANK_R + 0.16)
+                if hit is not None:
+                    touches.append((hit / scale, t))
+            if touches:
+                first = min(time for time, _ in touches)
+                taker = self.rng.choice([t for time, t in touches if time <= first + EPS])
+                taker.weapon, taker.ammo = item.kind, AMMO[item.kind]
+                self.items.remove(item)
+                self._event("pickup", item.x, item.y, taker.id, weapon=item.kind)
+
+    def _advance(self, b, distance, victims):
+        """Traverse one step continuously, including any post-bounce remainder."""
+        for _ in range(4):
+            reach, reflect_x, reflect_y = self.maze.sweep(
+                b.x, b.y, b.ux, b.uy, distance)
+            victim = None
+            for t in self.tanks:
+                if not t.alive or (t.id == b.owner and not b.bounced):
+                    continue
+                hit = circle_entry(b.x, b.y, b.ux, b.uy, reach,
+                                   t.x, t.y, TANK_R + SHELL_R)
+                if hit is not None:
+                    victim, reach = t, hit
+            if victim is not None:
+                victims.add(victim.id)
+                return False
+            b.x += b.ux * reach
+            b.y += b.uy * reach
+            if not (reflect_x or reflect_y):
+                return True
+            if reflect_x:
+                b.ux *= -1
+            if reflect_y:
+                b.uy *= -1
+            b.bounced = True
+            self._event("bounce", b.x, b.y, b.owner)
+            b.x += b.ux * EPS
+            b.y += b.uy * EPS
+            distance -= reach
+            if distance <= EPS:
+                return True
+        return False
+
+    def _fire(self, t, victims):
+        kind = t.weapon
+        if kind == "normal" and sum(b.owner == t.id and b.kind == "normal"
+                                    for b in self.bullets) >= 6:
+            return
+        t.cooldown = COOLDOWN[kind]
+        if kind != "normal":
+            t.ammo -= 1
+            if t.ammo == 0:
+                t.weapon = "normal"
+        ux, uy = cos(t.a), sin(t.a)
+        if kind == "laser":
+            d, _, _ = self.maze.sweep(t.x, t.y, ux, uy, self.maze.w + self.maze.h, 0.02)
+            for other in self.tanks:
+                if other is t or not other.alive:
+                    continue
+                if circle_entry(t.x, t.y, ux, uy, d, other.x, other.y, TANK_R + 0.02) is not None:
+                    victims.add(other.id)
+            self._event("laser", t.x, t.y, t.id,
+                        x2=round(t.x + ux * d, 4), y2=round(t.y + uy * d, 4))
+            return
+        self._event("shot", t.x + ux * MUZZLE, t.y + uy * MUZZLE, t.id, weapon=kind)
+        angles = (-0.33, -0.16, 0, 0.16, 0.33) if kind == "spread" else (0,)
+        for offset in angles:
+            a = t.a + offset
+            self.bullet_id += 1
+            b = Bullet(self.bullet_id, t.id, kind, t.x, t.y,
+                       cos(a), sin(a), LIFE[kind])
+            # Sweep from the centre, so a barrel touching a wall cannot
+            # create a bullet on the opposite side or inside another tank.
+            if self._advance(b, MUZZLE, victims):
+                self.bullets.append(b)
+
+    def _finish_round(self):
+        self.winner = next((t.id for t in self.tanks if t.alive), None)
+        self.items.clear()
+        self.bullets.clear()
+        if self.winner is not None:
+            self.scores[self.winner] += 1
+            if self.scores[self.winner] >= WIN_SCORE:
+                self.phase, self.remaining = "finished", 0
+                return
+        self.phase, self.remaining = "result", 2 * HZ
+
+    def tick(self, inputs):
+        if self.phase == "finished":
+            return
+        self.frame += 1
+        self.events = [(f, e) for f, e in self.events if self.frame - f < 27]
+        if self.phase in ("countdown", "result"):
+            self.remaining -= 1
+            if self.remaining == 0:
+                if self.phase == "countdown":
+                    self.phase = "live"
+                else:
+                    self._new_round()
+            return
+
+        live = self.phase == "live"
+        active = [t for t in self.tanks if t.alive]
+        commands = {t.id: (self.pilots[t.id].act(self, t) if t.id in self.pilots
+                           else inputs.get(t.id, {})) for t in active}
+        before = {t.id: (t.x, t.y) for t in active}
+        for t in active if self.frame % 2 else reversed(active):
+            self._drive(t, commands[t.id])
+        if live:
+            self.item_in -= 1
+            if self.item_in <= 0:
+                self._spawn_item()
+            self._collect(before)
+
+        # All players alive at the start of this step get to fire. Apply
+        # damage together so simultaneous hits do not depend on player IDs.
+        victims = set()
+        if live:
+            for t in active:
+                if not t.cooldown and commands[t.id].get("s"):
+                    self._fire(t, victims)
+        survivors = []
+        for b in self.bullets:
+            b.life -= 1
+            if self._advance(b, VELOCITY[b.kind] / HZ, victims) and b.life > 0:
+                survivors.append(b)
+        self.bullets = survivors
+        for t in active:
+            if t.id in victims:
+                t.alive = False
+                self._event("explosion", t.x, t.y, t.id)
+
+        if live:
+            if len(active) - len(victims) <= 1:
+                self.phase, self.remaining = "settle", HZ
+        else:
+            self.remaining -= 1
+            if not self.remaining:
+                self._finish_round()
+
+    def snapshot(self):
+        return dict(
+            phase=self.phase, round=self.round, time=round(self.remaining / HZ, 3),
+            winner=self.winner, w=self.maze.w, h=self.maze.h, walls=self.maze.walls,
+            tanks=[dict(id=t.id, x=round(t.x, 4), y=round(t.y, 4), a=round(t.a, 4),
+                        alive=t.alive, weapon=t.weapon, ammo=t.ammo, score=self.scores[t.id],
+                        cooldown=round(t.cooldown / HZ, 3)) for t in self.tanks],
+            bullets=[dict(id=b.id, owner=b.owner, kind=b.kind, x=round(b.x, 4),
+                          y=round(b.y, 4), a=round(atan2(b.uy, b.ux), 4)) for b in self.bullets],
+            items=[dict(x=i.x, y=i.y, kind=i.kind) for i in self.items],
+            events=[dict(e, age=round((self.frame - f) / HZ, 3)) for f, e in self.events],
+        )

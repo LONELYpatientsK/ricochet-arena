@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a1017">
+<title>弹道迷城 · Ricochet Arena</title>
+<link rel="icon" href="/mark.svg" type="image/svg+xml">
+<link rel="preload" href="/cover.png" as="image">
+<link rel="stylesheet" href="/theme.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body data-page="home">
+<div class="backdrop" aria-hidden="true"></div>
+<canvas id="embers" aria-hidden="true"></canvas>
+<header>
+  <div class="brand"><img src="/mark.svg" alt=""> RICOCHET <span>ARENA</span></div>
+  <nav id="toolbar" aria-label="游戏工具">
+    <button data-cmd="sound" aria-label="关闭音效" title="关闭音效" data-icon="volume"></button>
+    <button data-cmd="settings" aria-label="按键设置" title="按键设置" data-icon="settings"></button>
+    <button data-cmd="fullscreen" aria-label="全屏" title="全屏" data-icon="expand"></button>
+  </nav>
+</header>
+<main id="home">
+  <div class="titlegroup">
+    <h1 aria-label="弹道迷城"><span>弹道</span><em>迷城</em></h1>
+    <div class="titleline" aria-hidden="true"><i></i><b></b><b></b><b></b></div>
+  </div>
+  <nav id="modes" aria-label="选择模式">
+    <button data-cmd="solo" class="selected"><span data-icon="single"></span><strong>单人对战</strong><small>1P <i>vs</i> AI</small><span data-icon="next"></span></button>
+    <button data-cmd="local"><span data-icon="people"></span><strong>多人同屏</strong><small>2 – 3 P</small><span data-icon="next"></span></button>
+    <button data-cmd="lan"><span data-icon="network"></span><strong>局域网</strong><small>2 – 6 P</small><span data-icon="next"></span></button>
+  </nav>
+</main>
+<footer>
+  <div class="shortcuts"><kbd>↑</kbd><kbd>↓</kbd>选择<kbd>Enter</kbd>确认</div>
+  <button data-cmd="guide"><span data-icon="book"></span>玩法说明</button>
+</footer>
+<section id="match" aria-label="对战场地" hidden>
+ <div id="matchbar">
+   <button class="icon" data-cmd="esc" title="对战菜单 (Esc)" aria-label="对战菜单" data-icon="menu"></button>
+   <div class="matchtype"></div>
+   <div class="round"><span id="roundText"></span><b id="roundTip"></b></div>
+   <nav>
+    <button class="icon" data-cmd="sound" aria-label="关闭音效" data-icon="volume"></button>
+    <button class="icon" data-cmd="fullscreen" title="全屏" aria-label="全屏" data-icon="expand"></button>
+   </nav>
+ </div>
+ <div id="field">
+   <canvas id="arena"></canvas>
+   <div id="banner" hidden></div>
+ </div>
+ <div id="score"></div>
+</section>
+<section id="veil" hidden>
+ <div class="panel" role="dialog" aria-modal="true" aria-labelledby="panelTitle">
+   <div class="panelhead">
+    <h2 id="panelTitle"></h2>
+    <button class="icon" id="closePanel" data-cmd="back" data-icon="close" aria-label="关闭"></button>
+   </div>
+   <div id="panelBody"></div>
+   <div id="panelFoot"></div>
+ </div>
+</section>
+<div role="status" id="toast" hidden></div>
+<noscript>请开启浏览器 JavaScript 后重新打开游戏。</noscript>
+</body>
+</html>

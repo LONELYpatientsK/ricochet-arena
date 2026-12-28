@@ -1,0 +1,141 @@
+"""End-to-end offline tests. Uses real Chromium and independent browser contexts."""
+import asyncio
+import sys
+from pathlib import Path
+
+from playwright.async_api import async_playwright, expect
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from server import Server
+
+
+async def main():
+    server = Server(loopback_only=True)
+    port = await server.start()
+    url = f'http://127.0.0.1:{port}/'
+    errors = []
+    images = Path(__file__).parent / 'screens'
+    images.mkdir(exist_ok=True)
+
+    async def tab(link=url):
+        p = await b.new_page(viewport={'width':1366, 'height':768})
+        p.set_default_timeout(5500)
+        p.on('pageerror', lambda err: errors.append(str(err)))
+        p.on('request', lambda req: errors.append(req.url) if not req.url.startswith(url) else None)
+        await p.goto(link)
+        return p
+
+    async def shot(p, name):
+        await p.screenshot(path=str(images / (name+'.png')))
+
+    def cmd(p, action):
+        return p.locator(f'button[data-cmd="{action}"]:visible').first
+
+    async def seats(p,n):
+        await p.locator(f'.segment button[data-n="{n}"]').click()
+        await cmd(p,'connect').click()
+
+    try:
+        async with async_playwright() as pw:
+            b = await pw.chromium.launch(channel='chrome',headless=True)
+            host = await tab()
+            await shot(host,'menu')
+            await cmd(host,'settings').click()
+            await cmd(host,'bind').click()
+            await host.keyboard.press('r')
+            await expect(cmd(host,'bind')).to_have_text('R')
+            await cmd(host,'defaults').click()
+            await cmd(host,'back').click()
+            await cmd(host,'solo').click()
+            await cmd(host,'connect').click()
+            await expect(host.locator('#match')).to_be_visible()
+            await expect(host.locator('#banner')).to_be_hidden()
+            g = next(iter(server.rooms.values())).game
+            before = g.tanks[0].a
+            await host.keyboard.down('a')
+            await asyncio.sleep(.18)
+            await host.keyboard.up('a')
+            assert g.tanks[0].a != before
+            await host.keyboard.press('q')
+            await asyncio.sleep(.12)
+            assert any(e['kind']=='shot' and e['owner']==0 for _,e in g.events)
+            await shot(host,'solo')
+            await host.keyboard.press('Escape')
+            await expect(host.locator('#panelTitle')).to_have_text('已暂停')
+            await asyncio.sleep(.1)
+            tick = g.frame
+            await asyncio.sleep(.2)
+            assert g.frame == tick
+            await cmd(host,'back').click()
+            await asyncio.sleep(.2)
+            assert g.frame != tick
+            await cmd(host,'esc').click()
+            await cmd(host,'restart').click()
+            await expect(host.locator('#veil')).to_be_hidden()
+            await expect(host.locator('#banner')).to_be_visible()
+            await host.evaluate('window.dispatchEvent(new Event("blur"))')
+            await expect(host.locator('#panelTitle')).to_have_text('已暂停')
+            await cmd(host,'back').click()
+            # Fast-forward to match point, leaving the actual result to the engine.
+            g=next(iter(server.rooms.values())).game
+            g.scores[0]=4
+            g.tanks[1].alive=False
+            g.phase='settle'
+            g.remaining=3
+            await expect(host.locator('#panelTitle')).to_contain_text('赢得比赛')
+            await expect(host.locator('#panelBody')).to_contain_text('5 分')
+            await cmd(host,'restart').click()
+            await expect(host.locator('#veil')).to_be_hidden()
+            await expect(host.locator('.pts').first).to_have_text('0')
+            await cmd(host,'esc').click()
+            await cmd(host,'exit').click()
+            await cmd(host,'local').click()
+            await shot(host,'choose')
+            await seats(host,3)
+            await expect(host.locator('.scorecard')).to_have_count(3)
+            await host.locator('canvas.aim').hover()
+            await asyncio.sleep(.12)
+            assert 'x' in next(iter(server.rooms.values())).host.inputs[2]
+            await cmd(host,'esc').click()
+            await cmd(host,'exit').click()
+            await cmd(host,'lan').click()
+            await seats(host,3)
+            link = await host.locator('.url input').input_value()
+            guest = await tab(link)
+            await seats(guest,3)
+            await expect(host.locator('.seat')).to_have_count(6)
+            await shot(host,'lobby')
+            late = await tab(link)
+            await seats(late,1)
+            await expect(late.locator('#panelBody')).to_contain_text('房间已满')
+            await late.close()
+            await cmd(host,'start').click()
+            await expect(guest.locator('.scorecard')).to_have_count(6)
+            await expect(guest.locator('#banner')).to_be_hidden()
+            await shot(guest,'six')
+            for size in [(1366,768),(1024,768),(1920,1080),(850,520),(390,844)]:
+                await guest.set_viewport_size({'width':size[0],'height':size[1]})
+                assert await guest.locator('.scorecard').last.evaluate('(el)=>el.getBoundingClientRect().right<=innerWidth')
+            await guest.set_viewport_size({'width':1366,'height':768})
+            await guest.keyboard.down('w')
+            await host.keyboard.down('ArrowUp')
+            await asyncio.sleep(.14)
+            r=next(iter(server.rooms.values()))
+            assert len(r.peers)==2
+            assert r.peers[1].inputs[3]['f']==1 and r.peers[0].inputs[1]['f']==1
+            await guest.close()
+            await expect(host.locator('.seat')).to_have_count(3)
+            guest = await tab(link)
+            await seats(guest,2)
+            await expect(host.locator('.seat')).to_have_count(5)
+            await cmd(host,'exit').click()
+            await expect(guest.locator('#panelBody')).to_contain_text('房主已关闭')
+            await b.close()
+            assert not errors, errors
+            print('PASS: controls, solo, pause, match point, rematch, local mouse, LAN 3+3 / full / 3+2 / close, no external requests')
+    finally:
+        await server.close()
+        if errors: print(errors)
+
+if __name__ == '__main__':
+    asyncio.run(main())
