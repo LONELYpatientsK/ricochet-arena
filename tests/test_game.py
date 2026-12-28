@@ -11,6 +11,7 @@ from maze import Maze, TANK_R
 def duel():
     g = Game([0, 1], set(), seed=7)
     g.phase = 'live'
+    g.items.clear()
     g.remaining = 0
     g.maze = Maze(6, 4)
     g.tanks = [Tank(0, 1.5, 1.5, 0), Tank(1, 4.5, 1.5, pi)]
@@ -136,6 +137,50 @@ class Mechanics(unittest.TestCase):
         advance(g,HZ)
         self.assertEqual(g.scores,{0:0,1:0})
         self.assertIsNone(g.winner)
+        hits=g.snapshot()['replay']
+        self.assertEqual({(h['owner'],h['target']) for h in hits},{(0,1),(1,0)})
+        self.assertTrue(all(len(h['path'])==2 for h in hits))
+
+    def test_opening_boxes(self):
+        for n in range(2,7):
+            for seed in range(12):
+                g=Game(list(range(n)),set(),seed=seed)
+                self.assertEqual(g.remaining,3*HZ)
+                self.assertLessEqual(len(g.items),2 if n>=5 else 1)
+                self.assertTrue(g.items)
+                for item in g.items:
+                    cell=int(item.x),int(item.y)
+                    dist={cell:0}
+                    queue=[cell]
+                    for p in queue:
+                        for q in g.maze.neighbors[p]:
+                            if q not in dist:
+                                dist[q]=dist[p]+1
+                                queue.append(q)
+                    a,b=sorted(dist[int(t.x),int(t.y)] for t in g.tanks)[:2]
+                    self.assertGreaterEqual(a,2)
+                    self.assertLessEqual(b-a,1)
+                    self.assertGreaterEqual(len(g.maze.neighbors[cell]),2)
+
+    def test_replay_and_next_round(self):
+        g=duel()
+        g.tanks[0].a=pi
+        g.tick({0:{'s':1}})
+        for _ in range(120):
+            if g.phase=='result':break
+            self.assertFalse(g.snapshot()['replay'])
+            g.tick({})
+        h,=g.snapshot()['replay']
+        self.assertEqual((h['owner'],h['target']),(0,0))
+        self.assertEqual(len(h['path']),3)
+        self.assertAlmostEqual(h['path'][1][0],.075)
+        self.assertEqual(g.remaining,90)
+        advance(g,90)
+        self.assertEqual((g.phase,g.remaining),('countdown',90))
+        self.assertFalse(g.snapshot()['replay'])
+        self.assertFalse(g.deaths)
+        advance(g,90)
+        self.assertEqual(g.phase,'live')
 
     def test_scoring_new_map_and_finish(self):
         for score in (0,4):

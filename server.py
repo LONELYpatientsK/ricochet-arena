@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 LOCAL = "127.0.0.1"
 DEFAULT_PORT = 8765
-APP_TAG = "ricochet-arena-v3"
+APP_TAG = "ricochet-arena-v4"
 IS_LOCAL = web.RequestKey("local", bool) if hasattr(web, "RequestKey") else "local"
 LAN_NETS = tuple(ipaddress.ip_network(cidr) for cidr in
                  ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "100.64.0.0/10", "169.254.0.0/16"))

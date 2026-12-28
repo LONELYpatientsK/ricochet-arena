@@ -69,6 +69,7 @@ function hide(){
 function guide(){
  modal('guide','玩法说明',`
  <h3>借墙反弹，先赢五轮</h3>
+ <p>倒计时先看补给箱，抢武器或封住对手的路。回合结束时，亮线重画最后一炮，白点是反弹位置，叉号是命中点。</p>
  <p>击中一次就出局，自己的炮弹反弹回来也能击毁自己。只剩一辆坦克时停止开火，躲过最后 1 秒的余弹才能得分。全灭算平局。</p>
  <div class="line"><strong class="grow">键盘 1</strong>${deviceName('keys1')}</div>
  <div class="line"><strong class="grow">键盘 2</strong>${deviceName('keys2')}</div>
@@ -207,6 +208,14 @@ function myControls(){
  return room.mine.map(id=>room.players.find(p=>p.id===id).control)
 }
 function who(id){return room.mode==='solo'&&id===1?'电脑':player(id)}
+function highlight(g){
+ const hits=g.replay||[]
+ if(!hits.length)return '准备下一轮'
+ if(hits.length>1)return g.winner===null?'同归于尽':new Set(hits.map(h=>h.owner)).size===1?'一炮多杀':'同时命中'
+ const {owner,target,path,kind}=hits[0],n=path.length-2
+ if(owner===target)return who(owner)+' 被自己的回弹击中'
+ return who(owner)+' '+(n?n+' 次反弹':weapon[kind])+'击中 '+who(target)
+}
 function frame(g){
  const previous=game
  game=g
@@ -221,7 +230,8 @@ function frame(g){
   $('#score').innerHTML=g.tanks.map(t=>{
    const p=room.players.find(v=>v.id===t.id)
    const desc=room.mine.includes(t.id)?deviceName(p.control):p.control==='bot'?'AI':'设备 '+p.device
-   return `<div class="scorecard ${t.alive?'':'out'}" style="--pc:${COLORS[t.id]}"><span class="num">${player(t.id)}</span><div class="stats"><b>${!t.alive?'已出局':weapon[t.weapon]+(t.ammo?' ×'+t.ammo:'')}</b><span>${desc}</span></div><b class="pts">${t.score}</b></div>`
+   const out=!t.death?'已出局':t.death.owner===t.id?'回弹自毁':'被 '+who(t.death.owner)+' 击中'
+   return `<div class="scorecard ${t.alive?'':'out'}" style="--pc:${COLORS[t.id]}"><span class="num">${player(t.id)}</span><div class="stats"><b>${!t.alive?out:weapon[t.weapon]+(t.ammo?' ×'+t.ammo:'')}</b><span>${desc}</span></div><b class="pts">${t.score}</b></div>`
   }).join('')
   previousScore=s
  }
@@ -229,16 +239,19 @@ function frame(g){
  const tip=$('#roundTip')
  tip.textContent=g.phase==='settle'?`躲避余弹 ${g.time.toFixed(1)} s`:'先得 5 分'
  const label=g.phase==='countdown'?String(Math.ceil(g.time)):
-    g.phase==='result'?g.winner===null?'平局':who(g.winner)+'  +1':''
+    ['result','finished'].includes(g.phase)?g.winner===null?'平局':who(g.winner)+'  +1':''
  if(label!==previousBanner){
   previousBanner=label
   const b=$('#banner')
   b.hidden=!label
   b.className=g.phase==='countdown'?'count':''
-  b.innerHTML=label?`<strong>${label}</strong><small>${g.phase==='countdown'?'准备开火 · 当心回弹':'下一回合即将开始'}</small>`:''
+  b.innerHTML=label?`<strong>${label}</strong><small>${g.phase==='countdown'?'第 '+g.round+' 回合 · 准备开火':highlight(g)}</small>`:''
   if(label)fx(g.phase==='countdown'?'count':'start')
  }
- if(g.phase==='finished'&&previous?.phase!=='finished'){clearInput();results()}
+ if(g.phase==='finished'&&previous?.phase!=='finished'){
+  clearInput()
+  setTimeout(()=>{if(game===g)results()},1500)
+ }
  if(g.phase==='live'&&previous?.phase==='countdown')fx('start')
 }
 let aimChanged=false, lastAimUpdate=0

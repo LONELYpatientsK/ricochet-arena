@@ -75,13 +75,21 @@ async def main():
             await expect(host.locator('#banner')).to_be_visible()
             await host.evaluate('window.dispatchEvent(new Event("blur"))')
             await expect(host.locator('#panelTitle')).to_have_text('已暂停')
+            # A real four-bank shot on a fixed map, ending the match.
+            from game import Game
+            from math import tau
+            room=next(iter(server.rooms.values()))
+            room.game=g=Game([0,1],set(),{0:4},seed=18)
+            g.phase='live'
+            g.tanks[0].a=49*tau/72
+            g.tick({0:{'s':True}})
+            for _ in range(265):
+                if g.phase=='settle':break
+                g.tick({})
             await cmd(host,'back').click()
-            # Fast-forward to match point, leaving the actual result to the engine.
-            g=next(iter(server.rooms.values())).game
-            g.scores[0]=4
-            g.tanks[1].alive=False
-            g.phase='settle'
-            g.remaining=3
+            await expect(host.locator('#banner')).to_contain_text('4 次反弹')
+            await asyncio.sleep(.89)
+            await shot(host,'replay')
             await expect(host.locator('#panelTitle')).to_contain_text('赢得比赛')
             await expect(host.locator('#panelBody')).to_contain_text('5 分')
             await cmd(host,'restart').click()
@@ -93,6 +101,7 @@ async def main():
             await shot(host,'choose')
             await seats(host,3)
             await expect(host.locator('.scorecard')).to_have_count(3)
+            await shot(host,'opening')
             await host.locator('canvas.aim').hover()
             await asyncio.sleep(.12)
             assert 'x' in next(iter(server.rooms.values())).host.inputs[2]
@@ -177,6 +186,9 @@ async def main():
             await asyncio.sleep(.18)
             assert peer.inputs[0]==dict(f=0,t=0,s=False)
             print('PASS: mobile LAN multitouch, simulated controller and disconnect')
+            await cmd(host,'esc').click()
+            await cmd(host,'exit').click()
+            await host.close()
             await b.close()
             assert not errors, errors
             print('PASS: controls, solo, pause, match point, rematch, local mouse, LAN 3+3 / full / 3+2 / close, no external requests')

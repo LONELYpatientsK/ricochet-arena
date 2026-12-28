@@ -178,6 +178,46 @@ function emblem(c, kind, color) {
   }
 }
 
+function traceShot(c,hit,progress) {
+  const points=hit.path, color=COLORS[hit.owner];
+  const lengths=points.slice(1).map(([x,y],i)=>Math.hypot(x-points[i][0],y-points[i][1]));
+  let left=lengths.reduce((a,b)=>a+b,0)*progress;
+  c.save();
+  c.lineCap=c.lineJoin='round';
+  let [x,y]=points[0];
+  c.beginPath();
+  c.moveTo(x,y);
+  let reached=0;
+  for(let i=0;i<lengths.length;i++){
+    const part=lengths[i]?Math.min(1,left/lengths[i]):1;
+    x=mix(x,points[i+1][0],part);
+    y=mix(y,points[i+1][1],part);
+    c.lineTo(x,y);
+    if(part<1)break;
+    reached++;
+    left-=lengths[i];
+  }
+  stroke(c,INK,.105);
+  stroke(c,color,.062);
+  stroke(c,'#fff8df',.018);
+  dot(c,color,...points[0],.115);
+  dot(c,INK,...points[0],.06);
+  for(let i=1;i<=reached && i<points.length-1;i++){
+    dot(c,INK,...points[i],.09);
+    dot(c,'white',...points[i],.058);
+  }
+  if(progress<1)dot(c,'white',x,y,.085);
+  else {
+    c.translate(x,y);
+    c.beginPath();
+    for(const d of [-.12,.12]){c.moveTo(-.12,d);c.lineTo(.12,-d)}
+    stroke(c,INK,.13);
+    stroke(c,COLORS[hit.target],.082);
+    stroke(c,'white',.032);
+  }
+  c.restore();
+}
+
 function crate(c, item, now) {
   const {x,y,kind} = item, color = POWER[kind];
   c.save();
@@ -381,6 +421,7 @@ export class Arena {
 
   push(game, mineIds) {
     const now = performance.now(), old = this.game;
+    if(game.phase==='finished'&&old?.phase!=='finished')this.finishTime=now;
     const key = game.w + ':' + game.h + ':' + JSON.stringify(game.walls);
     const next = !old || old.round !== game.round || this.mapKey !== key;
     if (next) {
@@ -449,11 +490,23 @@ export class Arena {
         ...t, x:mix(p.x,t.x,f), y:mix(p.y,t.y,f), a:p.a+angle(p.a,t.a)*f
       } : t);
     }
+    if(game.phase==='countdown'){
+      for(const obj of [...game.items,...alive.filter(t=>this.mine.has(t.id))]){
+        c.beginPath();
+        c.arc(obj.x,obj.y,.38+.05*Math.sin(now*.009),0,TAU);
+        stroke(c,(obj.kind?POWER[obj.kind]:COLORS[obj.id])+'aa',.032);
+      }
+    }
     for (const item of game.items) crate(c,item,now);
     for (const t of alive) tank(c,t,this.travel.get(t.id) || 0);
     for (const t of alive) label(c,t,this.mine.has(t.id),v.s);
     for (const e of game.events) effect(c,e,e.age+elapsed/1000);
     for (const b of game.bullets) projectile(c,b,this.previousBullets.get(b.id),f);
+    if(game.replay?.length){
+      rect(c,'#04091265',0,0,game.w,game.h);
+      const ms=game.phase==='finished'?now-this.finishTime:(1.5-game.time)*1000+elapsed;
+      for(const hit of game.replay)traceShot(c,hit,clamp(ms/820,0,1));
+    }
     c.restore();
   }
 }

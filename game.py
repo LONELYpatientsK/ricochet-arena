@@ -1,6 +1,7 @@
 """Deterministic, fixed-step simulation for local play and LAN hosts."""
 
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
 from math import atan2, cos, hypot, isfinite, pi, sin, tau
 from random import Random
 
@@ -41,6 +42,7 @@ class Bullet:
     uy: float
     life: int
     bounced: bool = False
+    path: list = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -80,7 +82,7 @@ class Game:
     def _new_round(self):
         self.round += 1
         self.phase = "countdown"
-        self.remaining = 3 * HZ
+        self.remaining = 3 * HZ if self.round == 1 else 3 * HZ // 2
         self.winner = None
         self.maze = Maze.generate(len(self.ids), self.rng)
         positions = self.maze.spawns(len(self.ids), self.rng)
@@ -98,6 +100,42 @@ class Game:
         self.items = []
         self.item_in = 3 * HZ
         self.item_bag = []
+        self.last_hits = []
+        self.deaths = {}
+        self._opening_boxes()
+
+    def _opening_boxes(self):
+        # Walking distances account for walls, including winding dead ends.
+        routes = []
+        for t in self.tanks:
+            start = (int(t.x), int(t.y))
+            dist = {start: 0}
+            queue = deque([start])
+            while queue:
+                cell = queue.popleft()
+                for nxt in self.maze.neighbors[cell]:
+                    if nxt not in dist:
+                        dist[nxt] = dist[cell] + 1
+                        queue.append(nxt)
+            routes.append(dist)
+        choices = []
+        for cell, exits in self.maze.neighbors.items():
+            if len(exits) < 2:
+                continue
+            (a, i), (b, j) = sorted((d[cell], k) for k, d in enumerate(routes))[:2]
+            if a >= 2 and b-a <= 1:
+                choices.append((b+1.5*(b-a)-.2*len(exits), cell, {i,j}))
+        self.rng.shuffle(choices)
+        used = set()
+        bag = list(AMMO)
+        self.rng.shuffle(bag)
+        for _, (x,y), pair in sorted(choices, key=lambda row: row[0]):
+            if used & pair or any(abs(i.x-x-.5)+abs(i.y-y-.5)<4 for i in self.items):
+                continue
+            self.items.append(Item(x+.5, y+.5, bag.pop()))
+            used.update(pair)
+            if len(self.items) == (2 if len(self.ids)>=5 else 1):
+                break
 
     def _event(self, kind, x, y, owner, **extra):
         self.event_id += 1
@@ -174,6 +212,8 @@ class Game:
 
     def _advance(self, b, distance, victims):
         """Traverse one step continuously, including any post-bounce remainder."""
+        if not b.path:
+            b.path.append((b.x,b.y))
         for _ in range(4):
             reach, reflect_x, reflect_y = self.maze.sweep(
                 b.x, b.y, b.ux, b.uy, distance)
@@ -187,6 +227,8 @@ class Game:
                     victim, reach = t, hit
             if victim is not None:
                 victims.add(victim.id)
+                self.hits.append(dict(owner=b.owner, target=victim.id, kind=b.kind,
+                    path=b.path+[(b.x+b.ux*reach,b.y+b.uy*reach)]))
                 return False
             b.x += b.ux * reach
             b.y += b.uy * reach
@@ -197,6 +239,7 @@ class Game:
             if reflect_y:
                 b.uy *= -1
             b.bounced = True
+            b.path.append((b.x,b.y))
             self._event("bounce", b.x, b.y, b.owner)
             b.x += b.ux * EPS
             b.y += b.uy * EPS
@@ -221,8 +264,11 @@ class Game:
             for other in self.tanks:
                 if other is t or not other.alive:
                     continue
-                if circle_entry(t.x, t.y, ux, uy, d, other.x, other.y, TANK_R + 0.02) is not None:
+                hit = circle_entry(t.x, t.y, ux, uy, d, other.x, other.y, TANK_R + 0.02)
+                if hit is not None:
                     victims.add(other.id)
+                    self.hits.append(dict(owner=t.id, target=other.id, kind=kind,
+                        path=[(t.x,t.y),(t.x+ux*hit,t.y+uy*hit)]))
             self._event("laser", t.x, t.y, t.id,
                         x2=round(t.x + ux * d, 4), y2=round(t.y + uy * d, 4))
             return
@@ -247,7 +293,7 @@ class Game:
             if self.scores[self.winner] >= WIN_SCORE:
                 self.phase, self.remaining = "finished", 0
                 return
-        self.phase, self.remaining = "result", 2 * HZ
+        self.phase, self.remaining = "result", 3 * HZ // 2
 
     def tick(self, inputs):
         if self.phase == "finished":
@@ -279,6 +325,7 @@ class Game:
         # All players alive at the start of this step get to fire. Apply
         # damage together so simultaneous hits do not depend on player IDs.
         victims = set()
+        self.hits = []
         if live:
             for t in active:
                 if not t.cooldown and commands[t.id].get("s"):
@@ -289,6 +336,10 @@ class Game:
             if self._advance(b, VELOCITY[b.kind] / HZ, victims) and b.life > 0:
                 survivors.append(b)
         self.bullets = survivors
+        if self.hits:
+            self.last_hits = self.hits
+            for hit in self.hits:
+                self.deaths[hit["target"]] = dict(owner=hit["owner"], bounces=len(hit["path"])-2)
         for t in active:
             if t.id in victims:
                 t.alive = False
@@ -306,8 +357,10 @@ class Game:
         return dict(
             phase=self.phase, round=self.round, time=round(self.remaining / HZ, 3),
             winner=self.winner, w=self.maze.w, h=self.maze.h, walls=self.maze.walls,
+            replay=self.last_hits if self.phase in ("result","finished") else [],
             tanks=[dict(id=t.id, x=round(t.x, 4), y=round(t.y, 4), a=round(t.a, 4),
                         alive=t.alive, weapon=t.weapon, ammo=t.ammo, score=self.scores[t.id],
+                        death=self.deaths.get(t.id),
                         cooldown=round(t.cooldown / HZ, 3)) for t in self.tanks],
             bullets=[dict(id=b.id, owner=b.owner, kind=b.kind, x=round(b.x, 4),
                           y=round(b.y, 4), a=round(atan2(b.uy, b.ux), 4)) for b in self.bullets],
