@@ -1,7 +1,8 @@
+import {rules} from './modes.js'
 // The map uses cells. Vehicle and pickup artwork uses hundredths of a cell.
 export const COLORS = ['#ff7539', '#4dcfff', '#e7d64f', '#7ee3a1', '#c59aff', '#ff789e'];
 const INK = '#091019';
-const POWER = { laser: '#4cefff', spread: '#ffd45a', rapid: '#ff6179' };
+const POWER = { laser: '#4cefff', spread: '#ffd45a', rapid: '#ff6179', gravity:'#c996ff', rail:'#ff785c', missile:'#aaff47', cloak:'#b7d4ff', shield:'#61fff3' };
 const TAU = Math.PI * 2, PAD = .14, FRAME = 1000 / 30;
 const mix = (a, b, t) => a + (b - a) * t;
 const angle = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
@@ -109,8 +110,97 @@ function barricade(c, x, y, length, rot) {
   c.restore();
 }
 
-function map(c, { w,h,walls }) {
+function circle(c,x,y,r,color,width=.018,from=0,to=TAU){
+  c.beginPath(); c.arc(x,y,r,from,to); stroke(c,color,width);
+}
+
+// Painted centre mark and recessed lighting on the edge of the hangar.
+function hangar(c,w,h,color){
+  c.save();
+  const shade=c.createRadialGradient(w/2,h/2,h*.24,w/2,h/2,w*.6);
+  shade.addColorStop(0,'#00000000');shade.addColorStop(1,'#000816a8');
+  rect(c,shade,0,0,w,h);
+  c.translate(w/2,h/2);
+  const r=h*.211;
+  circle(c,0,0,r,color+'25',.044);
+  circle(c,0,0,r-.13,color+'18',.013);
+  for(let i=0;i<48;i++){
+    c.rotate(TAU/48);
+    rect(c,color+'40',r+.055,-.009,i%4?.041:.105,.018);
+  }
+  for(let i=0;i<4;i++){
+    c.rotate(TAU/4);
+    circle(c,0,0,r-.05,color+'46',.052,.16,.44);
+    for(const d of [.32,.57]){
+      panel(c,color+'22',[d,-.25,d+.18,0,d,.25,d+.12,.25,d+.3,0,d+.12,-.25]);
+    }
+  }
+  c.restore();
+  for(const [x,y,a,length] of [[0,0,0,w],[w,h,Math.PI,w],[w,0,Math.PI/2,h],[0,h,-Math.PI/2,h]]){
+    c.save();c.translate(x,y);c.rotate(a);
+    for(let i=.5;i<length;i+=2){
+      halo(c,i,.13,.62,color+'40');
+      bevel(c,i-.22,.038,.44,.09,.03,'#111d28');
+      rect(c,color,i-.155,.085,.31,.026);
+      rect(c,'#ffffffcc',i-.135,.087,.27,.008);
+    }
+    c.restore();
+  }
+}
+function objective(c,flag,now){
+  const {x,y,carrier}=flag;
+  const held=carrier!=null;
+  c.save();c.translate(x,y);
+  halo(c,0,0,.71,'#ffb72175');
+  circle(c,0,0,.35,'#ffda5b',.026);
+  for(let i=0;i<3;i++){
+    const a=now*.002+i*TAU/3;
+    circle(c,0,0,.41,'#ffeb9d',.032,a,a+.9);
+  }
+  if(held)c.translate(.29,-.14);
+  const wave=Math.sin(now*.006)*.042;
+  rect(c,INK,-.135,-.25,.055,.49);
+  rect(c,'#fff7ca',-.119,-.235,.025,.45);
+  panel(c,'#ffba21',[-.1,-.24,.25,-.21+wave,.16,-.09+wave,.24,.015+wave,-.1,-.025],.028);
+  panel(c,'#fff3a5',[-.095,-.228,.25,-.21+wave,.19,-.17+wave,-.095,-.16]);
+  c.restore();
+}
+function vortex(c,p,now){
+  c.save();c.translate(p.x,p.y);c.rotate(-now*.004);
+  halo(c,0,0,1.5,'#995bff66');
+  for(let i=0;i<5;i++){
+    c.rotate(TAU/5);
+    c.beginPath();c.moveTo(.08,0);c.bezierCurveTo(.5,-.15,.13,-.59,-.47,-.58);
+    stroke(c,'#944bff66',.058);stroke(c,'#e3bdffcc',.016);
+    dot(c,'#d3aeff',.66,.18,.023);
+  }
+  dot(c,INK,0,0,.149);
+  circle(c,0,0,.161,'#fff2ff',.023);
+  c.restore();
+}
+function armor(c,t,now,team){
+  const x=t.x,y=t.y;
+  if(team){
+    const color=t.team?'#41beff':'#ff8636';
+    circle(c,x,y,.302,INK,.07);circle(c,x,y,.302,color,.038);
+  }
+  if(t.shield){
+    const a=now*.001;
+    halo(c,x,y,.5,'#4deaff69');
+    circle(c,x,y,.362,'#8dffff99');
+    for(let k=0;k<6;k++)circle(c,x,y,.359,'#abffff',.039,a+k*TAU/6,a+k*TAU/6+.68);
+  }
+  if(t.charge){
+    c.save();c.translate(x,y);c.rotate(t.a);
+    c.setLineDash([.18,.08]);c.lineDashOffset=-now*.002;
+    path(c,[0,0,18,0]);stroke(c,'#ff4b69',.034);stroke(c,'white',.009);
+    halo(c,.28,0,.51-t.charge*.006,'#ff3344ed');
+    c.restore();
+  }
+}
+function map(c, { w,h,walls,mode }) {
   floor(c,w,h);
+  hangar(c,w,h,rules[mode][2]);
   const junctions = new Map();
   const segments = new Path2D();
   for (const [x,y,u,v] of walls) {
@@ -135,6 +225,8 @@ function map(c, { w,h,walls }) {
     c.restore();
   }
   // Stroke entire passes, keeping all T-junctions joined and free of seams.
+  layer(.21,.085,'#02091238');
+  layer(.16,.065,'#0209126b');
   layer(.135,.056,'#03091142');
   layer(.108,.046,'#03091180');
   layer(.102,.013,'#0a1018');
@@ -163,6 +255,21 @@ function map(c, { w,h,walls }) {
 function emblem(c, kind, color) {
   if (kind === 'laser') {
     panel(c,color,[-1,-10, 8,-10, 1,-2, 8,-2, -5,11, -2,2, -8,2]);
+  } else if(kind==='missile'){
+    panel(c,color,[0,-12,5,-4,5,2,9,8,2,6,0,11,-2,6,-9,8,-5,2,-5,-4]);
+    dot(c,INK,0,-3,2.3);
+  } else if(kind==='shield'){
+    panel(c,color,[0,-11,10,-7,8,4,0,11,-8,4,-10,-7]);
+    panel(c,INK,[0,-8,6,-5,5,3,0,7]);
+  } else if(kind==='gravity'){
+    circle(c,0,0,5.5,color,3);
+    for(let i=0;i<3;i++)circle(c,0,0,10,color,2,i*2.1,i*2.1+1.2);
+  } else if(kind==='cloak'){
+    path(c,[-10,0,-4,-6,4,-6,10,0,4,6,-4,6,-10,0]);stroke(c,color,2);
+    path(c,[-9,10,9,-10]);stroke(c,color,3.5);
+  } else if(kind==='rail'){
+    for(const i of [-7,7])rect(c,color,i-1.2,-8,2.4,17);
+    panel(c,color,[-3,10,-2,-6,-4,-6,0,-12,4,-6,2,-6,3,10]);
   } else if (kind === 'spread') {
     for (const a of [-.66,0,.66]) {
       c.save();
@@ -176,6 +283,15 @@ function emblem(c, kind, color) {
       panel(c,color,[-8,y,-8,y+4,0,y,8,y+4,8,y,0,y-4]);
     }
   }
+}
+
+export function drawBadge(canvas,kind){
+  const c=canvas.getContext('2d')
+  c.setTransform(1,0,0,1,0,0)
+  c.clearRect(0,0,96,96)
+  c.translate(48,48)
+  c.scale(175,175)
+  crate(c,{x:0,y:0,kind},0)
 }
 
 function traceShot(c,hit,progress) {
@@ -203,6 +319,7 @@ function traceShot(c,hit,progress) {
   dot(c,color,...points[0],.115);
   dot(c,INK,...points[0],.06);
   for(let i=1;i<=reached && i<points.length-1;i++){
+    if(hit.banks&&!hit.banks.includes(i))continue;
     dot(c,INK,...points[i],.09);
     dot(c,'white',...points[i],.058);
   }
@@ -222,7 +339,7 @@ function crate(c, item, now) {
   const {x,y,kind} = item, color = POWER[kind];
   c.save();
   c.translate(x,y);
-  c.scale(.01,.01);
+  c.scale(.012,.012);
   const pulse = .5+.5*Math.sin(now*.005+x+y);
   halo(c,0,0,39+4*pulse,color+'58');
   bevel(c,-18,-14,36,36,6,'#070d1699');
@@ -246,6 +363,7 @@ function tank(c, t, travel) {
   c.save();
   c.translate(t.x, t.y);
   c.scale(.01,.01);
+  halo(c,0,0,37,color+'45');
   c.lineJoin = 'round';
   c.translate(.8,2.5);
   c.rotate(t.a);
@@ -253,6 +371,11 @@ function tank(c, t, travel) {
   c.rotate(-t.a);
   c.translate(-.8,-2.5);
   c.rotate(t.a);
+  for(const s of [-1,1]){
+    const g=c.createLinearGradient(15,0,41,0);
+    g.addColorStop(0,'#fff3b353');g.addColorStop(1,'#ffdf8200');
+    panel(c,g,[15,s*10,40,s*6,40,s*23,15,s*14]);
+  }
   // Two linked treads with raised fenders, rear lights and headlamps.
   for (const s of [-1,1]) {
     c.save();
@@ -303,7 +426,7 @@ function label(c, t, mine, px) {
   c.save();
   c.translate(t.x,t.y);
   c.scale(1/px,1/px);
-  const y = -px*.265 - font*.5;
+  const y = Math.max(-px*.265-font*.5,-t.y*px+font*.61);
   c.font = '900 ' + font + 'px "Segoe UI", Arial, sans-serif';
   c.textAlign = 'center';
   c.textBaseline = 'middle';
@@ -311,7 +434,7 @@ function label(c, t, mine, px) {
   c.lineWidth = 3;
   c.strokeStyle = '#050b13f0';
   c.fillStyle = COLORS[t.id];
-  const text = 'P' + (t.id+1);
+  const text = (t.side||'')+'P' + (t.id+1);
   c.strokeText(text,0,y);
   c.fillText(text,0,y);
   if (mine) {
@@ -337,6 +460,11 @@ function projectile(c, b, prev, f) {
   tail.addColorStop(1,color);
   panel(c,tail,[-len,0,0,-.031,0,.031]);
   halo(c,0,0,.123,color+'9a');
+  if(b.kind==='missile'){
+    halo(c,-.10,0,.21,'#ff8d2ed9');
+    panel(c,'#ffb455',[-.06,-.03,-.22,0,-.06,.03]);
+    panel(c,color,[.14,0,.03,-.06,-.07,-.05,-.12,-.08,-.12,.08,-.07,.05,.03,.06],.018);
+  }
   dot(c,INK,0,0,.055);
   dot(c,color,0,0,.043);
   dot(c,'#fffadd',.004,-.003,.028);
@@ -352,7 +480,7 @@ function effect(c, e, age) {
     c.globalAlpha = Math.min(1, (.28-age)*6);
     path(c,[0,0,e.x2-e.x,e.y2-e.y]);
     stroke(c,'#29dfff40',.15);
-    stroke(c,'#48f2ff',.066);
+    stroke(c,e.weapon==='rail'?'#ff493a':'#48f2ff',.066);
     stroke(c,'#f8ffff',.026);
     halo(c,e.x2-e.x,e.y2-e.y,.23,'#79faffdd');
   } else if (e.kind === 'pickup') {
@@ -416,6 +544,7 @@ export class Arena {
     this.previousTanks = new Map();
     this.previousBullets = new Map();
     this.travel = new Map();
+    this.tracks=[];
     this.ctx.clearRect(0,0,this.canvas.width,this.canvas.height);
   }
 
@@ -428,6 +557,7 @@ export class Arena {
       this.mapKey = key;
       this.background = null;
       this.travel.clear();
+      this.tracks=[];
     }
     this.previousTanks.clear();
     this.previousBullets.clear();
@@ -438,6 +568,9 @@ export class Arena {
         const last = this.previousTanks.get(t.id);
         if (last) {
           const dist = (t.x-last.x)*Math.cos(t.a)+(t.y-last.y)*Math.sin(t.a);
+          if(t.alive && last.alive && Math.abs(dist)>.012 && Math.abs(dist)<.45){
+            this.tracks.push({x:last.x,y:last.y,a:last.a,time:now,cloak:t.cloak});
+          }
           this.travel.set(t.id, (this.travel.get(t.id) || 0) + dist*100);
         }
       }
@@ -497,10 +630,37 @@ export class Arena {
         stroke(c,(obj.kind?POWER[obj.kind]:COLORS[obj.id])+'aa',.032);
       }
     }
+    this.tracks=this.tracks.filter(p=>now-p.time<1150);
+    for(const p of this.tracks){
+      c.save();c.translate(p.x,p.y);c.rotate(p.a);
+      c.globalAlpha=.54*(1-(now-p.time)/1150);
+      for(const d of [-.135,.135])rect(c,p.cloak?'#bad8f3':'#040a12',-.022,d-.039,.04,.078);
+      c.restore();
+    }
+    for(const p of game.fields)vortex(c,p,now);
+    if(game.flag&&game.flag.carrier==null)objective(c,game.flag,now);
     for (const item of game.items) crate(c,item,now);
-    for (const t of alive) tank(c,t,this.travel.get(t.id) || 0);
-    for (const t of alive) label(c,t,this.mine.has(t.id),v.s);
+    c.save();c.beginPath();c.rect(0,0,game.w,game.h);c.clip();
+    for(const t of alive){
+      const mine=this.mine.has(t.id);
+      const hidden=t.cloak&&game.phase==='live';
+      if(hidden&&!mine)continue;
+      c.save();
+      if(hidden)c.globalAlpha=.28;
+      if(game.experiment==='mini'){
+        c.translate(t.x,t.y);c.scale(.67,.67);c.translate(-t.x,-t.y);
+      }
+      tank(c,t,this.travel.get(t.id)||0);
+      c.restore();
+      if(!hidden)armor(c,t,now,game.mode==='teams');
+      const side=game.mode==='teams'?(t.team?'蓝 ':'橙 '):'';
+      if(!hidden)label(c,{...t,side},mine,v.s);
+    }
+    c.restore();
+    if(game.flag&&game.flag.carrier!=null)objective(c,game.flag,now);
+    c.save();c.beginPath();c.rect(0,0,game.w,game.h);c.clip();
     for (const e of game.events) effect(c,e,e.age+elapsed/1000);
+    c.restore();
     for (const b of game.bullets) projectile(c,b,this.previousBullets.get(b.id),f);
     if(game.replay?.length){
       rect(c,'#04091265',0,0,game.w,game.h);

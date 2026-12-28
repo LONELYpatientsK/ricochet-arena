@@ -15,7 +15,8 @@ function icon(el,name) {
  el.innerHTML=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`
 }
 document.querySelectorAll('[data-icon]').forEach(el=>icon(el,el.dataset.icon))
-let audio,noise,enabled=localStorage.getItem('sound')!=='off'
+let audio,noise,enabled=true
+try{enabled=localStorage.getItem('sound')!=='off'}catch{}
 function updateIcons(){
  for(const b of document.querySelectorAll('[data-cmd="sound"]')){
   b.ariaLabel=b.title=enabled?'关闭音效':'开启音效'
@@ -59,6 +60,10 @@ function effect(a,b,len,vol,grit=false){
 function fx(name){
  if(!enabled||!audio||document.hidden)return
  switch(name){
+  case 'charge':effect(125,1440,.79,.053);break
+  case 'gravity':effect(470,54,.44,.1);effect(2700,240,.42,.17,true);break
+  case 'missile':effect(165,52,.33,.1);effect(1400,4800,.4,.23,true);break
+  case 'rail':effect(700,42,.39,.15);effect(4800,330,.45,.35,true);break
   case 'bounce': effect(1650,670,.07,.032);break
   case 'laser': effect(1740,105,.28,.095);break
   case 'explosion':effect(149,35,.36,.24);effect(4500,190,.5,.38,true);break
@@ -72,7 +77,7 @@ function fx(name){
 }
 function toggleSound(){
  enabled=!enabled
- localStorage.setItem('sound',enabled?'on':'off')
+ try{localStorage.setItem('sound',enabled?'on':'off')}catch{}
  updateIcons();initAudio();fx('select')
 }
 function embers(){

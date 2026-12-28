@@ -1,5 +1,7 @@
-import {Arena,COLORS} from './arena.js'
+import {Arena,COLORS,drawBadge} from './arena.js'
 import './fx.js'
+import {rules,experiments,chooser,status} from './modes.js'
+let variant='classic'
 
 
 const {fx,initAudio,toggleSound}=window.soundFX
@@ -7,7 +9,7 @@ const $=q=>document.querySelector(q)
 const canvas=$('#arena'), arena=new Arena(canvas), veil=$('#veil')
 const modes=[...document.querySelectorAll('#modes button')]
 const titles={solo:'单人对战',local:'多人同屏',lan:'局域网对战',join:'加入房间',edit:'本机席位'}
-const weapon={normal:'弹射炮',laser:'激光',rapid:'连射',spread:'霰弹'}
+const weapon={normal:'弹射炮',laser:'激光',rapid:'连射',spread:'霰弹',missile:'遥控导弹',rail:'穿墙炮',gravity:'黑洞弹',shield:'反射盾',cloak:'隐身装置'}
 const devices=['keys1','keys2','mouse','touch','pad1','pad2','pad3']
 if(matchMedia('(pointer:coarse)').matches)devices.unshift(...devices.splice(3,1))
 const defaults=['KeyW','KeyS','KeyA','KeyD','KeyQ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space']
@@ -66,17 +68,27 @@ function hide(){
  veil.hidden=true
  document.querySelectorAll('header,footer,main,#match').forEach(e=>e.inert=false)
 }
+const supplies={
+ laser:'2 发直射，能贯穿多辆车，遇墙停止。',rapid:'14 发连射，可以短时间封锁出口。',
+ spread:'两次扇形齐射，每次打出五枚炮弹。',missile:'车身停下，用转向键、摇杆或鼠标制导。',
+ gravity:'在炮口前生成引力场，持续 3 秒，影响双方炮弹。',
+ shield:'自动生效 2.5 秒，反弹实体炮弹，阻挡激光。',
+ cloak:'自动隐身 4 秒，移动留下履带印，开炮或持旗现身。',
+ rail:'锁定炮口 0.8 秒，沿红线贯穿墙壁与护盾。'
+}
 function guide(){
  modal('guide','玩法说明',`
- <h3>借墙反弹，先赢五轮</h3>
+ <h3>借墙反弹，抢先拿下 5 分</h3>
  <p>倒计时先看补给箱，抢武器或封住对手的路。回合结束时，亮线重画最后一炮，白点是反弹位置，叉号是命中点。</p>
  <p>击中一次就出局，自己的炮弹反弹回来也能击毁自己。只剩一辆坦克时停止开火，躲过最后 1 秒的余弹才能得分。全灭算平局。</p>
  <div class="line"><strong class="grow">键盘 1</strong>${deviceName('keys1')}</div>
  <div class="line"><strong class="grow">键盘 2</strong>${deviceName('keys2')}</div>
  <div class="line"><strong class="grow">鼠标</strong>指针引导方向，左键开火</div>
  <p>前后键进退，左右键转向。按住开火键连续发射。将指针移至车身上可停下。按 Esc 打开菜单。</p>
- <div class="note"><b>拾取补给箱</b>　<span style="color:#4cefff">激光</span> 2 发直射，<span style="color:#ffd45a">霰弹</span> 2 次齐射，<span style="color:#ff6179">连射</span> 14 发。用完自动切回弹射炮。</div>`,
+ <h3 style="margin-top:18px">补给图鉴</h3>
+ <div class="supplygrid">${Object.entries(supplies).map(([key,text])=>`<div><canvas width="96" height="96" data-kind="${key}"></canvas><div><b>${weapon[key]}</b><small>${text}</small></div></div>`).join('')}</div>`,
  button('back','知道了','primary'))
+ for(const c of document.querySelectorAll('canvas[data-kind]'))drawBadge(c,c.dataset.kind)
 }
 function settings(){
  modal('settings','按键设置',`
@@ -89,12 +101,12 @@ function setup(type,controls){
  setupType=type
  pick=controls||devices.slice(0,type==='local'?2:1)
  const counts=type==='solo'?[]:type==='local'?[2,3]:[1,2,3]
- const hints={solo:'对战电脑，先拿到 5 分获胜。',local:'每人选择一套操作，使用鼠标的玩家用左键开火。',lan:'先选这台电脑的人数。创建后，把房间链接发给同一局域网的朋友。',join:'选择这台电脑上的玩家人数和操作方式。',edit:'更改后，其他设备会自动看到最新席位。'}
+ const hints={solo:'选择操作方式，和电脑对战。',local:'每人选择一套操作，使用鼠标的玩家用左键开火。',lan:'先选这台电脑的人数。创建后，把房间链接发给同一局域网的朋友。',join:'选择这台电脑上的玩家人数和操作方式。',edit:'更改后，其他设备会自动看到最新席位。'}
  const actions={solo:'开始对战',local:'开始对战',lan:'创建房间',join:'加入房间',edit:'保存席位'}
  if(pick.includes('touch'))hints[type]+=' 横屏体验更好，左摇杆移动，右键开火。'
  if(pick.some(c=>c.startsWith('pad')))hints[type]+=window.isSecureContext?' 请先按手柄任意键。左摇杆或方向键驾驶，A / RT 开火。':' 此地址可能限制手柄，请在房主电脑用 localhost 打开。'
  const tabs=counts.length?`<h3>本机玩家</h3><div class="segment">${counts.map(n=>`<button data-cmd="num" data-n="${n}" class="${n===pick.length?'on':''}">${n} 人</button>`).join('')}</div>`:''
- modal('setup',titles[type],tabs+pick.map((c,i)=>`<div class="assign"><b style="--pc:${COLORS[i]}">0${i+1}</b><span>玩家 ${i+1}</span>
+ modal('setup',titles[type],(['join','edit'].includes(type)?'':chooser(variant))+tabs+pick.map((c,i)=>`<div class="assign"><b style="--pc:${COLORS[i]}">0${i+1}</b><span>玩家 ${i+1}</span>
  <select aria-label="玩家 ${i+1} 操作" data-index="${i}">${devices.map(d=>`<option value="${d}" ${d===c?'selected':''}>${deviceName(d)}</option>`).join('')}</select></div>`).join('')+
  `<div class="note">${hints[type]}</div>`,
  button('back','返回')+button('connect',actions[type],'primary wide'))
@@ -112,9 +124,10 @@ function lobby(){
  <span class="slot" style="--pc:${COLORS[p.id]}">${player(p.id)}</span><b class="grow">${mine.includes(p.id)?'本机 · '+deviceName(p.control):'设备 '+p.device}</b>
  <small>${p.device===1?'房主端　':''}${p.score} 分</small></div>`).join('')
  const share=links.map((url,i)=>`<div class="url"><input aria-label="房间地址" readonly value="${escapeText(url)}"><button data-cmd="copy" data-n="${i}" class="btn">复制链接</button></div>`).join('')
+ const selection=host?chooser(room.rules):`<h3>${rules[room.rules][0]}</h3><p>${rules[room.rules][1]}</p>`
  const intro=host?`<h3>同一局域网内，用浏览器打开以下地址</h3>${share}`:'<h3>已加入房间，等待房主开始</h3>'
  const detail=notice||((links[0]||'').startsWith('http://127.')?'当前只有本机可以加入。':'')
- modal('lobby',`局域网大厅　${players.length} / 6`,intro+seats+(detail?`<div class="note">${escapeText(detail)}</div>`:''),
+ modal('lobby',`局域网大厅　${players.length} / 6`,selection+intro+seats+(detail?`<div class="note">${escapeText(detail)}</div>`:''),
  button('exit',host?'解散房间':'离开房间','danger')+button('edit','本机席位')+
  (host?button('start','开始对战','primary',players.length<2):''),true)
 }
@@ -128,9 +141,14 @@ function pauseMenu(){
  button('exit',lan&&room.host?'解散房间':'退出对战','danger')+
  (room.host?lan?button('lobby','回大厅'):button('restart','重新开始'):'')+button('back','继续','primary'))
 }
+function victor(g){
+ if(g.winner===null)return '平局'
+ if(g.mode==='teams')return ['橙队','蓝队'][g.tanks.find(t=>t.id===g.winner).team]
+ return who(g.winner)
+}
 function results(){
  const order=[...game.tanks].sort((a,b)=>b.score-a.score)
- modal('final',`${who(game.winner)} 赢得比赛`,order.map((t,i)=>`<div class="line"><span>${i+1}</span><strong class="grow" style="color:${COLORS[t.id]}">${who(t.id)}</strong><b>${t.score} 分</b></div>`).join('')+
+ modal('final',`${victor(game)} 赢得比赛`,order.map((t,i)=>`<div class="line"><span>${i+1}</span><strong class="grow" style="color:${COLORS[t.id]}">${game.mode==="teams"?(t.team?"蓝队 · ":"橙队 · "):""}${who(t.id)}</strong><b>${t.score} ${game.flag?"秒":"分"}</b></div>`).join('')+
  (room.host?'':'<p>等待房主开始下一场。</p>'),
  button('exit',room.mode==='lan'&&room.host?'解散房间':'退出比赛')+
  (room.host?(room.mode==='lan'?button('lobby','回大厅'):'')+button('restart','再来一局','primary'):''),true)
@@ -166,7 +184,7 @@ function connect(){
  connectTimer=setTimeout(()=>{if(socket===ws&&!room)disconnect('连接超时，请检查房主是否在线、设备是否可以互访。')},8000)
  ws.onopen=()=>{
   if(ws!==socket)return
-  send(setupType==='join'?{op:'join',token:guestToken,controls:pick}:{op:'open',mode:setupType,controls:pick})
+  send(setupType==='join'?{op:'join',token:guestToken,controls:pick}:{op:'open',mode:setupType,controls:pick,rules:variant})
  }
  ws.onclose=()=>{if(socket===ws)disconnect('连接已断开。请检查启动器是否仍在运行，或让房主重新分享房间链接。')}
  ws.onmessage=e=>{
@@ -176,6 +194,7 @@ function connect(){
    clearTimeout(connectTimer)
    const before=room
    room=msg
+   if(room.host)variant=room.rules
    if(room.state==='lobby'){
     clearInput()
     game=null
@@ -194,7 +213,8 @@ function connect(){
    document.body.dataset.page='match'
    $('#match').hidden=false
    $('#banner').hidden=true
-   $('.matchtype').textContent=titles[room.mode]
+   $('.matchtype').textContent=rules[room.rules][0]
+   $('#match').style.setProperty('--tint',rules[room.rules][2])
    canvas.classList.toggle('aim',myControls().includes('mouse'))
    $('#deck').hidden=!myControls().includes('touch')
   }else if(msg.type==='frame'){
@@ -207,12 +227,13 @@ function connect(){
 function myControls(){
  return room.mine.map(id=>room.players.find(p=>p.id===id).control)
 }
-function who(id){return room.mode==='solo'&&id===1?'电脑':player(id)}
+function who(id){return room.mode==='solo'&&room.rules!=='teams'&&id===1?'电脑':player(id)}
 function highlight(g){
+ if(g.flag)return '累计持旗 20 秒'
  const hits=g.replay||[]
  if(!hits.length)return '准备下一轮'
  if(hits.length>1)return g.winner===null?'同归于尽':new Set(hits.map(h=>h.owner)).size===1?'一炮多杀':'同时命中'
- const {owner,target,path,kind}=hits[0],n=path.length-2
+ const {owner,target,path,kind}=hits[0],n=hits[0].banks?.length??(path.length-2)
  if(owner===target)return who(owner)+' 被自己的回弹击中'
  return who(owner)+' '+(n?n+' 次反弹':weapon[kind])+'击中 '+who(target)
 }
@@ -223,29 +244,29 @@ function frame(g){
  for(const e of g.events){
   if(e.id<=lastEvent)continue
   lastEvent=e.id
-  if(e.age<.16)fx(e.kind)
+  if(e.age<.16)fx(e.weapon==='missile'&&e.kind==='shot'?'missile':e.weapon==='rail'&&e.kind==='laser'?'rail':e.kind)
  }
- const s=g.tanks.map(t=>`${t.id}/${t.score}/${t.alive}/${t.weapon}/${t.ammo}`).join(';')
+ const s=g.tanks.map(t=>`${t.id}/${t.score}/${t.alive}/${status(t,g)}`).join(';')
  if(s!==previousScore){
   $('#score').innerHTML=g.tanks.map(t=>{
    const p=room.players.find(v=>v.id===t.id)
    const desc=room.mine.includes(t.id)?deviceName(p.control):p.control==='bot'?'AI':'设备 '+p.device
-   const out=!t.death?'已出局':t.death.owner===t.id?'回弹自毁':'被 '+who(t.death.owner)+' 击中'
-   return `<div class="scorecard ${t.alive?'':'out'}" style="--pc:${COLORS[t.id]}"><span class="num">${player(t.id)}</span><div class="stats"><b>${!t.alive?out:weapon[t.weapon]+(t.ammo?' ×'+t.ammo:'')}</b><span>${desc}</span></div><b class="pts">${t.score}</b></div>`
+   const prefix=g.mode==='teams'?(t.team?'蓝 · ':'橙 · '):''
+   return `<div class="scorecard ${t.alive?'':'out'}" style="--pc:${COLORS[t.id]}"><span class="num">${player(t.id)}</span><div class="stats"><b>${prefix+status(t,g)}</b><span>${desc}</span></div><b class="pts">${t.score}${g.flag?'s':''}</b></div>`
   }).join('')
   previousScore=s
  }
- $('#roundText').textContent='第 '+String(g.round).padStart(2,'0')+' 回合'
+ $('#roundText').textContent=g.flag?(g.flag.carrier==null?'争夺金旗':who(g.flag.carrier)+' 持旗'):experiments[g.experiment]||'第 '+String(g.round).padStart(2,'0')+' 回合'
  const tip=$('#roundTip')
- tip.textContent=g.phase==='settle'?`躲避余弹 ${g.time.toFixed(1)} s`:'先得 5 分'
+ tip.textContent=g.phase==='settle'?`躲避余弹 ${g.time.toFixed(1)} s`:g.flag?'累计 20 秒':'先得 5 分'
  const label=g.phase==='countdown'?String(Math.ceil(g.time)):
-    ['result','finished'].includes(g.phase)?g.winner===null?'平局':who(g.winner)+'  +1':''
+    ['result','finished'].includes(g.phase)?g.winner===null?'平局':victor(g)+(g.flag?' 获胜':'  +1'):''
  if(label!==previousBanner){
   previousBanner=label
   const b=$('#banner')
   b.hidden=!label
   b.className=g.phase==='countdown'?'count':''
-  b.innerHTML=label?`<strong>${label}</strong><small>${g.phase==='countdown'?'第 '+g.round+' 回合 · 准备开火':highlight(g)}</small>`:''
+  b.innerHTML=label?`<strong>${label}</strong><small>${g.phase==='countdown'?(weapon[g.feature]||experiments[g.experiment]||rules[g.mode][0])+' · 准备开火':highlight(g)}</small>`:''
   if(label)fx(g.phase==='countdown'?'count':'start')
  }
  if(g.phase==='finished'&&previous?.phase!=='finished'){
@@ -260,7 +281,7 @@ function input(){
  if(!room||room.state!=='playing'||!game||room.paused||game.phase==='finished')return
  const keys=myControls().map((c,i)=>{
   if(c==='touch'){
-   const tank=game.tanks.find(t=>t.id===room.mine[i])
+   const tank=game.bullets.find(b=>b.owner===room.mine[i]&&b.kind==='missile')||game.tanks.find(t=>t.id===room.mine[i])
    const {x,y,s}=stick
    return tank&&Math.hypot(x,y)>.16?{x:tank.x+x,y:tank.y+y,s}:{s}
   }
@@ -295,9 +316,14 @@ function lostFocus(){
  if(game&&room.mode!=='lan')pauseMenu()
 }
 addEventListener('blur',lostFocus)
+addEventListener('pagehide',()=>{
+ if(!socket)return
+ send({op:'leave'})
+ socket.close(1000)
+})
 document.addEventListener('visibilitychange',()=>{if(document.hidden)lostFocus()})
 function pointer(e){
- if(!game||dialog||!myControls().includes('mouse'))return
+ if((e.pointerType==='touch'&&room&&myControls().includes('touch'))||!game||dialog||!myControls().includes('mouse'))return
  if(e.type==='pointerdown')initAudio()
  aim=arena.point(e.clientX,e.clientY)
  aimChanged=true
@@ -312,6 +338,7 @@ canvas.oncontextmenu=e=>e.preventDefault()
 function back(){
  if(pendingKey!==-1){settings();return}
  if(dialog==='pause'&&room.mode!=='lan')send({op:'pause',value:false})
+ if(dialog==='switch'){lobby();return}
  if(dialog==='lobby'||dialog==='final'||(dialog==='lost'&&!localHost&&!guestToken))return
  if(dialog==='setup'&&setupType==='edit'){lobby();return}
  if(dialog==='waiting'){disconnect();return}
@@ -337,6 +364,19 @@ async function dispatch(cmd,el){
    catch{note('请用 F11 切换全屏')}
    break
   case 'solo':case 'local':case 'lan': setup(cmd);break
+  case 'rule':
+   if(dialog==='lobby'){
+    if(el.dataset.rule===room.rules)return
+    if(room.players.some(p=>p.score)){
+     modal('switch','切换玩法',`<p>切换到「${rules[el.dataset.rule][0]}」会清空当前比分。</p>`,button('cancelRule','取消')+button('applyRule','切换并清零','primary'),true)
+     $('#panelFoot .primary').dataset.rule=el.dataset.rule
+    }else send({op:'rules',rules:el.dataset.rule})
+    return
+   }
+   variant=el.dataset.rule
+   setup(setupType,pick);return
+  case 'cancelRule':lobby();return
+  case 'applyRule':send({op:'rules',rules:el.dataset.rule});return
   case 'edit':setup('edit',myControls());break
   case 'num':setup(setupType,[...pick,...devices.filter(d=>!pick.includes(d))].slice(0,n));break
   case 'connect':connect();break
@@ -348,7 +388,7 @@ async function dispatch(cmd,el){
     btn.textContent=Number(btn.dataset.n)===n?'请按键':keyTitle(bindings[btn.dataset.n])
    })
    pendingKey=n;break
-  case 'defaults':bindings=defaults.slice();localStorage.removeItem('bindings');settings();break
+  case 'defaults':bindings=defaults.slice();try{localStorage.removeItem('bindings')}catch{}settings();break
   case 'copy':{
    const box=el.previousElementSibling
    box.select()
@@ -385,7 +425,7 @@ addEventListener('keydown',e=>{
   if(!validKey(code)){note('请选择字母、数字、方向键、Shift 或空格等操作键');return}
   if(bindings.includes(code)&&bindings[pendingKey]!==code){note('这个键已被使用，请换一个');return}
   bindings[pendingKey]=code
-  localStorage.setItem('bindings',JSON.stringify(bindings))
+  try{localStorage.setItem('bindings',JSON.stringify(bindings))}catch{note('浏览器限制存储，改键仅本次有效')}
   settings()
   return
  }

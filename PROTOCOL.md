@@ -25,3 +25,9 @@ phase 为 countdown/live/settle/result/finished，winner 为胜者 id 或 null�
 ## 弹道回放
 
 每个 tank 的 death 为 null 或 {owner, bounces}。result 和 finished 阶段的 replay 是最后一次发生命中的物理帧中全部命中的数组，每条含 owner、target、kind、path。path 按发射点、各反弹点、命中点排列，坐标使用 [x,y]。其他阶段 replay 为空数组。最终局的浏览器先展示弹道 1.5 秒，再显示最终排名。
+
+## 扩展玩法
+
+open 的 rules 可选 classic、arsenal、flag、teams、sniper、lab，默认 classic。局域网大厅允许房主发送 {"op":"rules","rules":"flag"} 切换并清空比分。room.mode 保留连接类型，room.rules 为玩法。teams 在开始时补齐 AI 并在回大厅时撤销。
+
+快照 game.mode 为玩法，experiment 为当前实验规则，feature 为军火库首发装备。flag 包含 x、y、carrier（地面时为 null）。fields 为引力场。team 是分队编号，shield、cloak、charge、respawn 是剩余物理帧数，guiding 标记导弹制导。夺旗时 score 为持旗整秒。replay 的 banks 记录实际反弹点的路径索引，其他拐点可能来自引力场或导弹转向。

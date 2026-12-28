@@ -18,6 +18,7 @@ import sys
 import time
 import webbrowser
 
+from rules import MODES
 from aiohttp import WSMsgType, web
 
 
@@ -25,7 +26,7 @@ ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 LOCAL = "127.0.0.1"
 DEFAULT_PORT = 8765
-APP_TAG = "ricochet-arena-v4"
+APP_TAG = "ricochet-arena-v5"
 IS_LOCAL = web.RequestKey("local", bool) if hasattr(web, "RequestKey") else "local"
 LAN_NETS = tuple(ipaddress.ip_network(cidr) for cidr in
                  ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "100.64.0.0/10", "169.254.0.0/16"))
@@ -164,6 +165,7 @@ class Room:
 
     def __init__(self, mode, host, engine):
         self.mode = mode
+        self.rules = "classic"
         self.host = host
         self.engine = engine
         self.token = secrets.token_urlsafe(18)
@@ -199,24 +201,28 @@ class Room:
         scores = self.game.scores if self.game is not None else self.scores
         players = [{"id": pid, "device": p.device, "control": c, "score": scores.get(pid, 0)}
                    for p in self.peers for pid, c in zip(p.ids, p.controls)]
-        if self.bots:
-            players.append({"id": 1, "device": 1, "control": "bot", "score": scores.get(1, 0)})
+        for bid in sorted(self.bots):
+            players.append({"id": bid, "device": 1, "control": "bot", "score": scores.get(bid, 0)})
         for p in self.peers:
-            p.send("room", host=p is self.host, mode=self.mode, mine=p.ids,
+            p.send("room", host=p is self.host, mode=self.mode, rules=self.rules, mine=p.ids,
                    links=self.links if p is self.host else [], players=players,
                    state="playing" if self.game else "lobby", paused=self.paused, notice=notice)
 
     def start(self, restart=False):
         if self.game is not None and not restart:
             raise InvalidCommand("对局已开始。")
-        ids = sorted({pid for p in self.peers for pid in p.ids} | self.bots)
+        humans = {pid for p in self.peers for pid in p.ids}
+        if self.rules=='teams':
+            count = 4 if len(humans)<=4 else 6
+            self.bots = set(sorted(set(range(6))-humans)[:count-len(humans)])
+        ids = sorted(humans | self.bots)
         if len(ids) < 2:
             raise InvalidCommand("至少需要两名玩家才能开始。")
         for peer in self.peers:
             peer.reset_input()
-        if restart or max(self.scores.values(), default=0) >= 5:
+        if restart or max(self.scores.values(), default=0) >= (20 if self.rules=="flag" else 5):
             self.scores = {}
-        self.game = self.engine(ids, self.bots.copy(), {i: self.scores.get(i, 0) for i in ids})
+        self.game = self.engine(ids, self.bots.copy(), {i: self.scores.get(i, 0) for i in ids},mode=self.rules)
         self.finished = self.paused = False
         self.last_frame = None
         self.announce()
@@ -225,6 +231,9 @@ class Room:
     def lobby(self, notice=""):
         if self.game is not None:
             self.scores = self.game.scores.copy()
+        if self.rules=='teams':
+            self.scores = {}
+            self.bots = {1} if self.mode=='solo' else set()
         self.game = self.last_frame = None
         self.paused = self.finished = False
         for peer in self.peers:
@@ -241,6 +250,13 @@ class Room:
             self.announce()
         elif peer is not self.host:
             raise InvalidCommand("只有房主可以执行此操作。")
+        elif op == "rules":
+            if self.game or msg.get("rules") not in MODES:
+                raise InvalidCommand("请在大厅选择有效玩法。")
+            if self.rules != msg["rules"]:
+                self.rules = msg["rules"]
+                self.scores.clear()
+            self.announce()
         elif op in ("start", "restart"):
             self.start(op == "restart")
         elif op == "lobby":
@@ -283,7 +299,7 @@ class Room:
                 self.game.scores.pop(pid, None)
         note = f"设备 {peer.device} 已离开。"
         if self.game is not None:
-            note += "已返回大厅，保留已结算的分数。"
+            note += "队伍变化，团队比分已重置。" if self.rules=="teams" else "已返回大厅，保留已结算的分数。"
         self.lobby(note)
 
 
@@ -382,6 +398,9 @@ class Server:
             raise InvalidCommand("请通过房主分享的局域网链接加入。")
         controls = validate_controls(msg.get("controls"), mode)
         room = Room(mode, peer, self.engine)
+        if msg.get("rules","classic") not in MODES:
+            raise InvalidCommand("未知玩法。")
+        room.rules = msg.get("rules","classic")
         room.seats(peer, controls)
         if mode == "lan":
             async with self.lan_lock:

@@ -182,3 +182,42 @@ body[data-page="match"] :is(#home,header,footer,.backdrop,#embers){display:none}
  .scorecard .stats span{display:none}
  .scorecard .stats b{overflow:hidden;text-overflow:ellipsis}
 }
+
+/* Mode selector and tactical HUD */
+.rulegrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.rulegrid button{position:relative;min-height:58px;overflow:hidden;isolation:isolate;background:linear-gradient(120deg,#243346,#101923);border:1px solid #415162;font-size:15px;font-weight:800;border-radius:4px}
+.rulegrid button::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(110deg,var(--accent),transparent 80%);opacity:.11}
+.rulegrid button svg{width:26px;height:26px;stroke:var(--accent);stroke-width:1.85;fill:none;stroke-linejoin:round;stroke-linecap:round;filter:drop-shadow(0 0 6px color-mix(in srgb,var(--accent) 35%,transparent))}
+.rulegrid button:is(:hover,[aria-pressed=true]){border-color:var(--accent);color:white}
+.rulegrid button[aria-pressed=true]::before{opacity:.37}
+.rulegrid button[aria-pressed=true]::after{content:"";position:absolute;bottom:0;right:0;border:6px solid transparent;border-bottom-color:var(--accent);border-right-color:var(--accent)}
+.ruleinfo{font-size:14px;color:#dae6f1;background:#0d151e;margin:9px 0 16px;padding:10px 12px;border-left:3px solid var(--accent);line-height:1.5}
+.panel:has(.rulegrid){width:min(620px,100%);background:linear-gradient(125deg,#213244f7,#121922 68%);box-shadow:0 24px 90px #000a;scrollbar-width:thin}
+#match{--tint:#fe853a;background:radial-gradient(ellipse at 50% 30%,color-mix(in srgb,var(--tint) 14%,transparent),transparent 68%),repeating-linear-gradient(135deg,#131e2b 0 1px,transparent 1px 11px),#080f18}
+.matchtype{color:var(--tint);letter-spacing:.05em}
+.scorecard{border-radius:3px;box-shadow:inset 0 1px #ffffff26,inset 0 -1px #030812,0 3px 10px #02060d80}
+.scorecard.out{filter:saturate(.48)}
+.scorecard .stats b{font-weight:700}
+@media(max-width:520px){
+ .rulegrid{gap:5px}
+ .rulegrid button{flex-direction:column;gap:5px;font-size:13px;min-height:62px}
+ .rulegrid button svg{width:22px;height:22px}
+ .ruleinfo{font-size:13px}
+}
+@media(max-height:530px){
+ .rulegrid button{min-height:37px;font-size:13px}
+ .rulegrid button svg{width:20px;height:20px}
+ .ruleinfo{margin:6px 0;padding:5px 8px;font-size:12px}
+ .panelhead,#panelBody{padding-block:7px}
+ .panelhead h2{font-size:18px}
+ .assign{min-height:42px}
+ .assign select{min-height:34px}
+ .panel .note{font-size:12px;line-height:1.4;padding:5px 8px}
+ #panelFoot{position:sticky;bottom:0;background:#111b26;padding-block:6px}
+}
+.supplygrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.supplygrid>div{display:flex;align-items:center;gap:7px;padding:9px 9px 9px 5px;background:linear-gradient(115deg,#223446,#101a25);box-shadow:inset 0 0 0 1px #789abc28;border-radius:5px}
+.supplygrid canvas{width:48px;height:48px;flex:none}
+.supplygrid b{font-size:14px}
+.supplygrid small{display:block;line-height:1.4;font-size:12px;margin-top:3px}
+@media(max-width:520px){.supplygrid{grid-template-columns:1fr}}

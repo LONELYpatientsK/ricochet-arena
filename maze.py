@@ -171,9 +171,9 @@ class Maze:
         _, hx, hy = self.sweep(x, y, (tx - x) / d, (ty - y) / d, d, radius)
         return not (hx or hy)
 
-    def slide(self, x, y):
+    def slide(self, x, y, radius=TANK_R):
         """Depenetrate a tank disk; rounded tips allow smooth cornering."""
-        clearance = TANK_R + HALF_WALL
+        clearance = radius + HALF_WALL
         for x0, y0, x1, y1 in self.local[floor(x), floor(y)]:
             dx = x - max(x0, min(x, x1))
             dy = y - max(y0, min(y, y1))

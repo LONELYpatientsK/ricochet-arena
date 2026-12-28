@@ -116,6 +116,35 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(tanks),5)
         self.assertEqual(tanks[0]['score'],2)
 
+    async def test_rules_and_team_cleanup(self):
+        host,guest,room=await self.group(3,2)
+        await guest.send_json(dict(op='rules',rules='teams'))
+        await receive(guest,'error')
+        await host.send_json(dict(op='rules',rules='unknown'))
+        await receive(host,'error')
+        for op in ('rules','start','lobby'):
+            await host.send_json(dict(op=op,rules='teams'))
+            for ws in (host,guest):
+                data=await receive(ws,'room')
+                self.assertEqual(data['rules'],'teams')
+                self.assertEqual(len(data['players']),6 if op=='start' else 5)
+                if op=='start':
+                    tanks=(await receive(ws,'frame'))['game']['tanks']
+                    self.assertEqual(sum(t['team'] for t in tanks),3)
+        self.assertFalse(room.bots)
+        await host.send_json(dict(op='rules',rules='flag'))
+        await receive(host,'room')
+        await receive(guest,'room')
+        await host.send_json(dict(op='start'))
+        await receive(host,'room')
+        await receive(guest,'room')
+        room.game.scores[0]=8
+        await guest.close()
+        await receive(host,'room')
+        await host.send_json(dict(op='start'))
+        await receive(host,'room')
+        self.assertEqual(room.game.held[0],480)
+
     async def test_room_link_and_origin(self):
         self.assertFalse(self.server.lan_sites)
         ws=await self.connect()
